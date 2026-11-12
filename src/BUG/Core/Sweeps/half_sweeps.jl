@@ -84,6 +84,9 @@ function _expand_bond!(
     rng,
 )
     start_time = time_ns()
+    # The opposite frame's partner is asked for only here, on the state's CBE: the per-direction
+    # CBE inside the chain must not change the chain's operator.
+    partner = partners_opposite_frame(cx.expansion) ? (opposite_partner = true,) : NamedTuple()
     ex = expand_frame(
         cx.expansion,
         frame,
@@ -93,6 +96,7 @@ function _expand_bond!(
         rch,
         side;
         cx.exkw...,
+        partner...,
         workcap = _cap_at(cx.wcap, bond),
         ledger = ledger,
         rng = rng,

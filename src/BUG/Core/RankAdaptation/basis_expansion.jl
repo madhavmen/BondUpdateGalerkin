@@ -41,6 +41,18 @@ strategy says so.
 expands_krylov_directions(::BasisExpansion) = false
 
 """
+    partners_opposite_frame(strategy) -> Bool
+
+Whether the half-sweeps ask the bond's state CBE for the OPPOSITE side of what it selected: the
+directions `Q` it adds capture `Q Q' A` of the DD block `A`, and their partner (the rows of `Q' A` on
+the left) is where `A` sends them. With it the opposite isometry of the local Krylov chain is
+`[V0, V_aug]` (left; `[U0, U_aug]` on the right) instead of `V0`, so the chain's one-site operator
+reaches what the CBE found, and `H^k Theta` returns through it. Off for every strategy unless the
+strategy says so.
+"""
+partners_opposite_frame(::BasisExpansion) = false
+
+"""
     expand_frame(strategy, frame, mpo, bond, lch, rch, side; kwargs...) -> CBEExpansion
 
 `side`'s frame of the bond frame `frame` at bond `bond` (environments `lch`, `rch`) grown by the

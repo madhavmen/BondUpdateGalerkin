@@ -291,6 +291,11 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
     # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
     krylov_cbe::Bool = false
+    # true: the state CBE of each half-sweep bond also builds the opposite-side partner of the
+    # directions it selects (`partners_opposite_frame`, `_opposite_partner`), so the local Krylov
+    # chain runs on `[V0, V_aug]` (left) / `[U0, U_aug]` (right) rather than on `V0` / `U0`. One
+    # extra streamed two-site application per bond side, as wide as the selection.
+    krylov_partner::Bool = false
 end
 
 # An unresolved `:auto` (a strategy used outside `cbe_bug_step!`) runs Arnoldi, valid for any
@@ -301,6 +306,8 @@ krylov_controls(policy::DDQRExpansion) = (
 )
 
 expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
+
+partners_opposite_frame(policy::DDQRExpansion) = policy.krylov_partner
 
 function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     policy.krylov_mode in (:auto, KRYLOV_RECURRENCES...) || throw(

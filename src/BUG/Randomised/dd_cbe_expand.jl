@@ -8,7 +8,9 @@
                   exact, rng, kc) -> CBEExpansion
 
 Grows ONE frame of `frame_pair` at bond `(bond, bond+1)`: `U0` for `side = :left` (K-sweep), `V0`
-for `:right` (L-sweep). The other frame is returned unchanged. Rank comes from the QR; the probe
+for `:right` (L-sweep). The other frame is returned unchanged, unless `opposite_partner = true`
+grows it by the partner of the selected directions ([`_opposite_partner`](@ref)). Rank comes from
+the QR; the probe
 width from [`_dd_controller`](@ref), which widens the probe until an independent holdout of
 `holdout_width` columns finds the rest within the side's share of `tol_basis`. Without an
 allocation (`alloc === nothing`), or for the deterministic reference `exact = true` (the complete
@@ -42,6 +44,7 @@ function dd_cbe_expand(
     rank_initial_width::Int = 4,
     rank_floor::Int = 0,
     tail_factor::Float64 = 0.10,
+    opposite_partner::Bool = false,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
     mode in (:adaptive, :fixed, :rank_adaptive, :rank_fast, :rank_tail) ||
@@ -397,11 +400,16 @@ function dd_cbe_expand(
     grown = TLArray(
         oplus([frame, TLArray(setitag(directions, fl, Telum.inds(frame)[fl].itags))], (fl,)),
     )
-    # The grown frame replaces its side; the other frame passes through unchanged.
+    # The grown frame replaces its side; the other frame passes through unchanged, or grown by
+    # the selection's partner.
+    opposite =
+        opposite_partner ?
+        _opposite_partner(frame_pair, mpo, bond, lenv, renv, directions, side, ledger, kc, version) :
+        (left ? right_basis : left_basis)
     if left
         return CBEExpansion(
             _check_frame(grown, :left, "dd_cbe_expand U_ex"),
-            right_basis,
+            opposite,
             nq,
             0,
             0.0,
@@ -409,13 +417,71 @@ function dd_cbe_expand(
         )
     end
     return CBEExpansion(
-        left_basis,
+        opposite,
         _check_frame(grown, :right, "dd_cbe_expand V_ex"),
         0,
         nq,
         0.0,
         0.0,
     )
+end
+
+"""
+    _opposite_partner(frame_pair, mpo, bond, lenv, renv, directions, side, ledger, kc, version)
+        -> the opposite frame grown by the partner of `directions`
+
+The two-sided completion of a DD-QR CBE. The selected `directions` (`Q`, orthonormal, outside the
+frame) capture `Q Q' A` of the DD block `A = (1 - U0 U0') X (1 - V0' V0)`, with `X` the two-site
+action on `U0 S0 V0`. Its partner is the other factor: on the left the rows of `Q' A`, streamed as
+`Q' X` (`_stream_right` conjugates the probe, so these are rows of `Q' X`, not of `transpose(Q) X`)
+with `V0` projected out; on the right the columns `A Q'`, streamed as `X Q'` with `U0` projected
+out. `Q` lies outside `U0` (`V0`), so that projection is the whole of `A`'s other projector. The
+two-pass QR of the selection orthonormalises it (at most as many directions as `Q`), and the
+opposite frame becomes `[V0, V_aug]` (`[U0, U_aug]`), which contains the captured block on both
+sides. One streamed two-site application as wide as `Q`, charged to `ledger.n_probes`. No random
+draw, so the step's random stream is that of the one-sided CBE.
+"""
+function _opposite_partner(
+    frame_pair::BondFrame,
+    mpo::MPO,
+    bond::Int,
+    lenv::MPOLink,
+    renv::MPOLink,
+    directions,
+    side::Symbol,
+    ledger,
+    kc::KernelCounters,
+    version::Int,
+)
+    left = side === :left
+    opposite, opposite_side, opposite_leg =
+        left ? (frame_pair.V0, :right, 1) : (frame_pair.U0, :left, 3)
+    # left: `Q` in U0's layout, rows `Q' X` (the adjoint sketch); right: `Q` in V0's layout, `X Q'`.
+    op = TwoSiteSketchOp(
+        frame_pair,
+        mpo,
+        bond,
+        lenv,
+        renv;
+        adjoint = left,
+        version = version,
+        counters = kc,
+    )
+    image = Ref{Any}(nothing)
+    apply_two_site_sketch!(image, directions, op)
+    ledger === nothing || (ledger.n_probes += leg_dim(directions, left ? 3 : 1))
+    partner, _ = _dd_select(opposite, image[], opposite_side, kc)
+    partner === nothing && return opposite
+    grown = TLArray(
+        oplus(
+            [
+                opposite,
+                TLArray(setitag(partner, opposite_leg, Telum.inds(opposite)[opposite_leg].itags)),
+            ],
+            (opposite_leg,),
+        ),
+    )
+    return _check_frame(grown, opposite_side, "dd_cbe_expand opposite partner")
 end
 
 """
