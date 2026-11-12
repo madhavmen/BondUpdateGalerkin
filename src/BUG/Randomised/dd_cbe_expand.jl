@@ -404,8 +404,18 @@ function dd_cbe_expand(
     # the selection's partner.
     opposite =
         opposite_partner ?
-        _opposite_partner(frame_pair, mpo, bond, lenv, renv, directions, side, ledger, kc, version) :
-        (left ? right_basis : left_basis)
+        _opposite_partner(
+            frame_pair,
+            mpo,
+            bond,
+            lenv,
+            renv,
+            directions,
+            side,
+            ledger,
+            kc,
+            version,
+        ) : (left ? right_basis : left_basis)
     if left
         return CBEExpansion(
             _check_frame(grown, :left, "dd_cbe_expand U_ex"),
