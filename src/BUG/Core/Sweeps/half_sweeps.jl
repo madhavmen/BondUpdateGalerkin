@@ -134,9 +134,7 @@ function _krylov_direction_expander(
     return function (frame_so_far, lifted)
         start_time = time_ns()
         # The direction's two-site block, with the frame grown so far prescribed on its own side.
-        pair =
-            side === :left ? _frame_onto_left(frame_so_far, lifted, opposite) :
-            _frame_onto_right(opposite, lifted, frame_so_far)
+        pair = _frame_between(frame_so_far, lifted, opposite, side)
         ex = expand_frame(
             cx.expansion,
             pair,
