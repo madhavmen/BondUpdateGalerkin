@@ -29,6 +29,18 @@ is not. `cbe_bug_step!` calls it once, from its `hermitian` keyword, before any 
 resolve_krylov_recurrence(strategy::BasisExpansion, ::Bool) = strategy
 
 """
+    expands_krylov_directions(strategy) -> Bool
+
+Whether the half-sweeps run `strategy`'s [`expand_frame`](@ref) on every local Krylov direction
+that carries weight, not only on the state. The bond's CBE grows one frame from the state's
+two-site action `H Theta`. The Krylov chain after it then runs on the one-site operator, whose
+opposite isometry that CBE never widens (`V_ex = V0` on the left). Without this, a direction that
+`H^k Theta` (k >= 2) needs beyond `V0` cannot reach the frame. Off for every strategy unless the
+strategy says so.
+"""
+expands_krylov_directions(::BasisExpansion) = false
+
+"""
     expand_frame(strategy, frame, mpo, bond, lch, rch, side; kwargs...) -> CBEExpansion
 
 `side`'s frame of the bond frame `frame` at bond `bond` (environments `lch`, `rch`) grown by the

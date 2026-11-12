@@ -106,6 +106,57 @@ function _expand_bond!(
     return ex
 end
 
+"""
+    _krylov_direction_expander(acc, cx, opposite, bond, lch, rch, side, ledger, rng)
+        -> callback or nothing
+
+The `expand_direction` callback of `_krylov_enrich` (`nothing` unless the step's strategy
+`expands_krylov_directions`). Given the frame grown so far and one lifted Krylov direction (a
+one-site tensor on the bond's fixed `opposite` isometry: `V_ex` on the left, `U_ex` on the
+right), it runs the strategy's CBE on the two-site block the direction spans with `opposite`.
+It probes the discarded space of `opposite` and appends the directions the frame lacks.
+`opposite` and the environments `lch`, `rch` are the state CBE's own, so the probe space and
+the operator are the ones the state was expanded with; only the frame grows. Its cost is charged
+to `acc.tcbe`, and its probes and selections to the bond's `ledger`.
+"""
+function _krylov_direction_expander(
+    acc::_HalfAcc,
+    cx::_HalfSweepCtx,
+    opposite,
+    bond::Int,
+    lch,
+    rch,
+    side::Symbol,
+    ledger,
+    rng,
+)
+    expands_krylov_directions(cx.expansion) || return nothing
+    return function (frame_so_far, lifted)
+        start_time = time_ns()
+        # The direction's two-site block, with the frame grown so far prescribed on its own side.
+        pair =
+            side === :left ? _frame_onto_left(frame_so_far, lifted, opposite) :
+            _frame_onto_right(opposite, lifted, frame_so_far)
+        ex = expand_frame(
+            cx.expansion,
+            pair,
+            cx.mpo,
+            bond,
+            lch,
+            rch,
+            side;
+            cx.exkw...,
+            workcap = _cap_at(cx.wcap, bond),
+            ledger = ledger,
+            rng = rng,
+            kc = acc.kc,
+            version = bond,
+        )
+        acc.tcbe += (time_ns() - start_time) / 1e9
+        return side === :left ? (ex.U_ex, ex.n_new_l) : (ex.V_ex, ex.n_new_r)
+    end
+end
+
 # Peak is tracked per half-sweep and summed, not scanned across the frame arrays: scanning reads
 # arrays the other half-sweep is writing concurrently, and costs O(L) walks per bond. The reported
 # number is therefore an upper bound, counting both halves' frames as live at once, which keeps the
@@ -263,7 +314,18 @@ function _half_left!(
         rch1 = push_right_channels(right_channels(rstack, bond + 2), mpo, ex.V_ex, bond + 1)
         site_operator =
             OneSiteOp(shift_h(one_site_h(mpo, bond, lch, rch1), cx.eshift), bond, acc.kc)
-        tk0 = time_ns()
+        expand_direction = _krylov_direction_expander(
+            acc,
+            cx,
+            ex.V_ex,
+            bond,
+            lch,
+            right_channels(rstack, bond + 2),
+            :left,
+            bondlg,
+            rng,
+        )
+        tk0, tcbe0 = time_ns(), acc.tcbe
         Wkry, kst = _krylov_enrich(
             Kex,
             vector -> (acc.nmv += 1; apply_one_site(site_operator, vector)),
@@ -273,8 +335,10 @@ function _half_left!(
             cx.alloc;
             workcap = _cap_at(cx.wcap, bond),
             krylov_controls(cx.expansion)...,
+            expand_direction = expand_direction,
         )
-        acc.tkry += (time_ns() - tk0) / 1e9
+        # the per-direction CBE inside the chain is charged to tcbe, not twice
+        acc.tkry += (time_ns() - tk0) / 1e9 - (acc.tcbe - tcbe0)
         _record_krylov!(bondlg, kst, cx.alloc)
         _peak!(acc, held + _state_stored(psiL), Wkry)
         left_frames[bond] = TLArray(setitag(Wkry, 3, _tagW(bond)))
@@ -367,7 +431,18 @@ function _half_right!(
         lch1 = push_left_channels(left_channels(lstack, bond), mpo, ex.U_ex, bond)
         site_operator =
             OneSiteOp(shift_h(one_site_h(mpo, bond + 1, lch1, rch), cx.eshift), bond, acc.kc)
-        tk0 = time_ns()
+        expand_direction = _krylov_direction_expander(
+            acc,
+            cx,
+            ex.U_ex,
+            bond,
+            left_channels(lstack, bond),
+            rch,
+            :right,
+            bondlg,
+            rng,
+        )
+        tk0, tcbe0 = time_ns(), acc.tcbe
         Zkry, kst = _krylov_enrich(
             Bex,
             vector -> (acc.nmv += 1; apply_one_site(site_operator, vector)),
@@ -377,8 +452,10 @@ function _half_right!(
             cx.alloc;
             workcap = _cap_at(cx.wcap, bond),
             krylov_controls(cx.expansion)...,
+            expand_direction = expand_direction,
         )
-        acc.tkry += (time_ns() - tk0) / 1e9
+        # the per-direction CBE inside the chain is charged to tcbe, not twice
+        acc.tkry += (time_ns() - tk0) / 1e9 - (acc.tcbe - tcbe0)
         _record_krylov!(bondlg, kst, cx.alloc)
         _peak!(acc, held + _state_stored(psiR), Zkry)
         right_frames[bond] = TLArray(setitag(Zkry, 1, _tagZ(bond)))

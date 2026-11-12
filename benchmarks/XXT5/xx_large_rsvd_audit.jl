@@ -127,10 +127,14 @@ const RSVD_OPTIONS = [
 # The adaptive local Krylov solvers: the recurrence stops once the residual weight of the next
 # direction is within its allowance. `ranked` adds krylov_rank_tol = tol_basis, which keeps only
 # the Krylov directions that carry weight (_append_ranked) instead of every accepted vector.
+# `_cbe` (USER 11-12: the Lanczos chain did no CBE while building Krylov vectors): the same CBE also
+# runs on every Krylov direction above the Krylov allowance (`krylov_cbe = true`).
 const KRYLOV_OPTIONS = [
     ("lanczos", (krylov_mode = :lanczos,), false),
     ("arnoldi", (krylov_mode = :arnoldi,), false),
     ("lanczos_ranked", (krylov_mode = :lanczos,), true),
+    ("lanczos_cbe", (krylov_mode = :lanczos, krylov_cbe = true), false),
+    ("arnoldi_cbe", (krylov_mode = :arnoldi, krylov_cbe = true), false),
 ]
 const FACTORIAL_NAMES = [
     "$(rsvd_name)+$(krylov_name)" for (rsvd_name, _) in RSVD_OPTIONS for

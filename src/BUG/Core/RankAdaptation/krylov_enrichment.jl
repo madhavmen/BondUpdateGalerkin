@@ -209,6 +209,14 @@ weights, the last vector the active frontier.
 `alloc.krylov_rank > 0` ranks instead of appending in chain order: every direction above the
 allowance is only collected while the chain runs (the closure test is unchanged), and
 [`_append_ranked`](@ref) keeps the top ones within `alloc.krylov_rank` at the end.
+
+`expand_direction(frame, lifted) -> (frame, n_added)`, when given, is the bond's CBE run on one
+Krylov direction (`expands_krylov_directions`). It is called for every scored direction (`v_2`
+on; the seed is the state, whose CBE the bond already ran) whose weight exceeds `alloc.krylov`. `lifted = weight * ||seed|| * v_k` is the direction at its
+size in the step, so the CBE's residual test reads it on the state's own scale. The chain's
+operator is not touched: the CBE grows only the frame, never the opposite isometry the one-site
+operator was built on, so the Lanczos and Arnoldi recurrences stay exact. Not combined with the
+ranked rule.
 """
 function _krylov_enrich(
     seed,
@@ -223,18 +231,25 @@ function _krylov_enrich(
     state_seed::Bool = true,
     recurrence::Symbol = :arnoldi,
     fixed_depth::Int = 0,
+    expand_direction = nothing,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
     perp = side === :left ? perp_component : perp_component_right
     fl = side === :left ? 3 : 1
     allow = alloc.krylov
     ranked = alloc.krylov_rank > 0
+    ranked &&
+        expand_direction !== nothing &&
+        throw(ArgumentError("krylov_cbe cannot be combined with krylov_rank_tol"))
     # the ranked rule's collected residuals, and how many came from Test D directions
     candidates, n_test_d_candidates = Any[], 0
     frame = start_frame
     eta_c, eta_d, added, added_d = 0.0, 0.0, 0, 0
+    # the directions the per-direction CBE appended, and how many directions it was run on
+    added_cbe, cbe_calls = 0, 0
+    seed_norm = norm(seed)
     # Tests C/D on one direction, growing `frame` in place; false = capped.
-    function score(direction, weight, first::Bool)
+    function test_direction(direction, weight, first::Bool)
         residual = TLArray(perp(frame, direction))
         eta = weight * norm(residual)
         first ? (eta_c = eta) : (eta_d = max(eta_d, eta))
@@ -253,6 +268,19 @@ function _krylov_enrich(
             _extend_frame(frame, residual, direction, side, weight, allow; room = room)
         added += nadd
         first || (added_d += nadd)
+        return fits
+    end
+    # Test C/D, then (krylov_cbe) the CBE of the direction's own two-site action. The chain never
+    # scores its seed (the state, whose CBE the bond already ran): `first` is v_2.
+    function score(direction, weight, first::Bool)
+        fits = test_direction(direction, weight, first)
+        if fits && expand_direction !== nothing && weight > allow
+            frame, n_cbe = expand_direction(frame, TLArray((weight * seed_norm) * direction))
+            added += n_cbe
+            first || (added_d += n_cbe)
+            added_cbe += n_cbe
+            cbe_calls += 1
+        end
         return fits
     end
     kb = _krylov_basis(
@@ -287,6 +315,8 @@ function _krylov_enrich(
             met = kb.closed && !capped,
             basis = kb.basis,
             weights = kb.weights,
+            added_cbe = added_cbe,
+            cbe_calls = cbe_calls,
         ),
     )
 end

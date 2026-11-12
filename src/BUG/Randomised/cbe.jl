@@ -287,6 +287,10 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     krylov_mode::Symbol = :auto
     # 0: residual-controlled stop; >0: fixed depth (experimental baseline).
     krylov_fixed_depth::Int = 0
+    # true: the half-sweeps also run this CBE on every local Krylov direction whose weight exceeds
+    # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
+    # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
+    krylov_cbe::Bool = false
 end
 
 # An unresolved `:auto` (a strategy used outside `cbe_bug_step!`) runs Arnoldi, valid for any
@@ -295,6 +299,8 @@ krylov_controls(policy::DDQRExpansion) = (
     recurrence = policy.krylov_mode === :auto ? :arnoldi : policy.krylov_mode,
     fixed_depth = policy.krylov_fixed_depth,
 )
+
+expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
 
 function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     policy.krylov_mode in (:auto, KRYLOV_RECURRENCES...) || throw(
