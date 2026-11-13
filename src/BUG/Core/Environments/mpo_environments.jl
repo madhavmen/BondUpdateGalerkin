@@ -404,9 +404,10 @@ end
 
 `X Om`, with `X` the two-site action on the block `left_amplitude * right_isometry` and `Om` in
 `right_isometry`'s layout; `left_amplitude = U0 S0`, `right_isometry = V0` of the bond frame.
-Legs `(link_l, site_l, g)`.
+Legs `(link_l, site_l, g)`. The two halves are [`_stream_left_probe`](@ref), which depends on the
+probe and `right_isometry` only, and [`_stream_left_finish`](@ref).
 """
-function _stream_left(
+_stream_left(
     left_amplitude,
     right_isometry,
     mpo::MPO,
@@ -414,8 +415,23 @@ function _stream_left(
     lenv::MPOLink,
     renv::MPOLink,
     Om,
+) = _stream_left_finish(
+    left_amplitude,
+    _stream_left_probe(right_isometry, mpo, bond, renv, Om),
+    mpo,
+    bond,
+    lenv,
 )
-    left_mpo_tensor, right_mpo_tensor = mpo[bond], mpo[bond+1]
+
+"""
+    _stream_left_probe(right_isometry, mpo, bond, renv, Om) -> TLArray
+
+The probe's half of [`_stream_left`](@ref): `Om` closed against the right environment, the right
+MPO tensor and `right_isometry`. Legs `(bond, g, w_mid)`. Blocks that share `right_isometry` share
+it, so a batch of left amplitudes pays for it once.
+"""
+function _stream_left_probe(right_isometry, mpo::MPO, bond::Int, renv::MPOLink, Om)
+    right_mpo_tensor = mpo[bond+1]
     Omd = Om'                                                 # (g, s_bra_r, bra_r)
     # Close the sketch against the right environment and the right MPO tensor.
     right_closure = if renv.E === nothing
@@ -427,8 +443,18 @@ function _stream_left(
         # (g, ket_r, w_mid, s_ket_r)
         contract(partial, (2, 3), right_mpo_tensor, (3, 4))
     end
-    # (bond, g, w_mid), then (ℓ_l, s_l, g, w_mid), then (ℓ_l, g, w_l, s_bra_l)
-    bond_partial = contract(right_isometry, (2, 3), right_closure, (4, 2))
+    return contract(right_isometry, (2, 3), right_closure, (4, 2))   # (bond, g, w_mid)
+end
+
+"""
+    _stream_left_finish(left_amplitude, bond_partial, mpo, bond, lenv) -> TLArray
+
+The rest of [`_stream_left`](@ref): `left_amplitude` on the probe's half `bond_partial`, then the
+left MPO tensor and the left environment. Legs `(link_l, site_l, g)`.
+"""
+function _stream_left_finish(left_amplitude, bond_partial, mpo::MPO, bond::Int, lenv::MPOLink)
+    left_mpo_tensor = mpo[bond]
+    # (ℓ_l, s_l, g, w_mid), then (ℓ_l, g, w_l, s_bra_l)
     site_partial = contract(left_amplitude, (3,), bond_partial, (1,))
     with_left_mpo = contract(site_partial, (2, 4), left_mpo_tensor, (2, 4))
     if lenv.E === nothing
@@ -444,9 +470,10 @@ end
 
 `X' Om` as rows, with `X` the two-site action on the block `left_isometry * right_amplitude` and
 `Om` in `left_isometry`'s layout; `left_isometry = U0`, `right_amplitude = S0 V0` of the bond
-frame. Legs `(g, site_r, link_r)`.
+frame. Legs `(g, site_r, link_r)`. Row mirror of [`_stream_left`](@ref), split the same way
+([`_stream_right_probe`](@ref), [`_stream_right_finish`](@ref)).
 """
-function _stream_right(
+_stream_right(
     left_isometry,
     right_amplitude,
     mpo::MPO,
@@ -454,8 +481,22 @@ function _stream_right(
     lenv::MPOLink,
     renv::MPOLink,
     Om,
+) = _stream_right_finish(
+    right_amplitude,
+    _stream_right_probe(left_isometry, mpo, bond, lenv, Om),
+    mpo,
+    bond,
+    renv,
 )
-    left_mpo_tensor, right_mpo_tensor = mpo[bond], mpo[bond+1]
+
+"""
+    _stream_right_probe(left_isometry, mpo, bond, lenv, Om) -> TLArray
+
+The probe's half of [`_stream_right`](@ref): `Om` closed against the left environment, the left
+MPO tensor and `left_isometry`. Legs `(bond, g, w_mid)`.
+"""
+function _stream_right_probe(left_isometry, mpo::MPO, bond::Int, lenv::MPOLink, Om)
+    left_mpo_tensor = mpo[bond]
     Omd = Om'                                                 # (bra_l, s_bra_l, g)
     # Close the sketch against the left environment and the left MPO tensor.
     left_closure = if lenv.E === nothing
@@ -468,8 +509,18 @@ function _stream_right(
         g_first = contract(partial, (1, 3), left_mpo_tensor, (3, 1))
         TLArray(permutedims(g_first, (2, 1, 3, 4)))     # (ket_l, g, s_ket_l, w_mid)
     end
-    # (bond, g, w_mid), then (s_r, ℓ_r, g, w_mid), then (ℓ_r, g, s_bra_r, w_r)
-    bond_partial = contract(left_isometry, (1, 2), left_closure, (1, 3))
+    return contract(left_isometry, (1, 2), left_closure, (1, 3))   # (bond, g, w_mid)
+end
+
+"""
+    _stream_right_finish(right_amplitude, bond_partial, mpo, bond, renv) -> TLArray
+
+The rest of [`_stream_right`](@ref): `right_amplitude` on the probe's half `bond_partial`, then
+the right MPO tensor and the right environment. Legs `(g, site_r, link_r)`.
+"""
+function _stream_right_finish(right_amplitude, bond_partial, mpo::MPO, bond::Int, renv::MPOLink)
+    right_mpo_tensor = mpo[bond+1]
+    # (s_r, ℓ_r, g, w_mid), then (ℓ_r, g, s_bra_r, w_r)
     site_partial = contract(right_amplitude, (1,), bond_partial, (1,))
     with_right_mpo = contract(site_partial, (1, 4), right_mpo_tensor, (2, 1))
     if renv.E === nothing

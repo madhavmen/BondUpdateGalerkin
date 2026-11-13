@@ -26,6 +26,7 @@ never against the code under test.
 | | `test_local_lanczos.jl` | The Lanczos and Arnoldi chains against a dense exponential; a fixed depth never claims a missed tolerance. |
 | | `test_krylov_defaults.jl` | `DDQRExpansion`'s defaults, `krylov_mode = :auto` resolved from `hermitian`, `_krylov_stop`, and the defaults reaching the step. |
 | | `test_krylov_ranked.jl` | `krylov_rank_tol`: ranked against sequential Krylov directions at order 2 and 3. |
+| | `test_krylov_cbe.jl` | The chain on the CBE-augmented bond (`krylov_partner`) and the per-direction / batched CBE of its directions (`krylov_cbe`, `krylov_cbe_batch`): off by default, dense XX at order 1 against the standard chain's order-1 floor, and the driven-dissipative XX MPDO trace. |
 | `BUG/Randomised/` | `test_expansion.jl` | Test A on singular-value lists, and the DD-QR expansion on a two-spin entangling step. |
 | | `test_rrqr_tail.jl` | `rank_selection = :rrqr`: the cross-sector tail rule on plain row weights, the pivoted-QR tail as the exact residual, and the XX step against dense `exp(-i t H)` (U(1) and no symmetry) and free fermions. |
 | `BUG/TimeEvolution/` | `test_step_keep_states.jl` | Kept states (`keep_states`, `keep_tols`) and frames-only builds. |

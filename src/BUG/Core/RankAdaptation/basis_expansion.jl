@@ -41,6 +41,28 @@ strategy says so.
 expands_krylov_directions(::BasisExpansion) = false
 
 """
+    batches_krylov_directions(strategy) -> Bool
+
+With [`expands_krylov_directions`](@ref): whether the half-sweeps collect the chain's directions and
+grow the frame from all of them once per bond, after the chain ([`expand_frame_directions`](@ref)),
+instead of one [`expand_frame`](@ref) per direction during it. The chain's one-site operator never
+changes while it runs (the per-direction expansion grows only the frame), so the chain is the same
+either way; the bond pays for one probe and one rank selection instead of one per direction.
+"""
+batches_krylov_directions(::BasisExpansion) = false
+
+"""
+    expand_frame_directions(strategy, frame, directions, opposite, mpo, bond, lch, rch, side;
+                            kwargs...) -> (grown_frame, n_added)
+
+`side`'s frame `frame` at bond `bond` grown by the strategy from the two-site actions of every
+lifted Krylov direction in `directions` (one-site tensors on the opposite isometry `opposite`, each
+at its size in the step), taken together. The keywords are [`expand_frame`](@ref)'s. Called when
+[`batches_krylov_directions`](@ref) holds.
+"""
+function expand_frame_directions end
+
+"""
     partners_opposite_frame(strategy) -> Bool
 
 Whether the half-sweeps ask the bond's state CBE for the OPPOSITE side of what it selected: the

@@ -295,6 +295,10 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
     # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
     krylov_cbe::Bool = false
+    # With krylov_cbe: collect the chain's directions and grow the frame from all of them once per
+    # bond, after the chain (`batches_krylov_directions`, `expand_frame_directions`): one probe, the
+    # probe's half of the stream once, one rank-revealing QR. Abelian symmetries only.
+    krylov_cbe_batch::Bool = false
     # true: the state CBE of each half-sweep bond also builds the opposite-side partner of the
     # directions it selects (`partners_opposite_frame`, `_opposite_partner`), so the local Krylov
     # chain runs on `[V0, V_aug]` (left) / `[U0, U_aug]` (right) rather than on `V0` / `U0`. One
@@ -311,6 +315,8 @@ krylov_controls(policy::DDQRExpansion) = (
 
 expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
 
+batches_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe_batch
+
 partners_opposite_frame(policy::DDQRExpansion) = policy.krylov_partner
 
 function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
@@ -321,6 +327,10 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     policy.rank_selection in (:svd, :rrqr) || throw(
         ArgumentError("rank_selection must be :svd or :rrqr, got $(policy.rank_selection)"),
     )
+    (policy.rank_selection === :rrqr || (policy.krylov_cbe && policy.krylov_cbe_batch)) &&
+        symmetry_mode() === :SU2 &&
+        throw(ArgumentError("the rank-revealing QR (rank_selection = :rrqr, krylov_cbe_batch) " *
+                            "needs an abelian symmetry; SU(2) uses rank_selection = :svd"))
     policy.krylov_mode === :auto || return policy
     fields = Dict(name => getfield(policy, name) for name in fieldnames(DDQRExpansion))
     fields[:krylov_mode] = hermitian ? :lanczos : :arnoldi
