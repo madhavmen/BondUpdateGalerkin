@@ -90,8 +90,7 @@ function expand_frame_directions(
     selected === nothing && return (frame, 0)
     added = leg_dim(selected, fl)
     ledger === nothing || (ledger.n_selected += added)
-    grown = TLArray(
-        oplus([frame, TLArray(setitag(selected, fl, Telum.inds(frame)[fl].itags))], (fl,)),
-    )
+    grown =
+        TLArray(oplus([frame, TLArray(setitag(selected, fl, Telum.inds(frame)[fl].itags))], (fl,)))
     return (_check_frame(grown, side, "expand_frame_directions"), added)
 end

@@ -183,7 +183,10 @@ is then a plain matrix); callers use `_thin_orth_nonabelian` otherwise.
 """
 _thin_qr(sketch, fl::Int, ref::TLIndex, tag::AbstractString, thr::Float64) =
     _pivoted_qr_basis(sketch, fl, ref, tag) do factorizations
-        [count(pivot -> abs(pivot) > thr, diag(factorization.R)) for factorization in factorizations]
+        [
+            count(pivot -> abs(pivot) > thr, diag(factorization.R)) for
+            factorization in factorizations
+        ]
     end
 
 """
@@ -340,6 +343,19 @@ end
 
 # ── rank-revealing QR selection (`:rank_tail`, `rank_selection = :rrqr`) ───────────────────
 
+"The accepted `rank_selection` values of `:rank_tail`."
+const RANK_SELECTIONS = (:auto, :rrqr, :svd)
+
+"""
+    _resolve_rank_selection(rank_selection) -> :rrqr or :svd
+
+`:auto` (the default) is the rank-revealing QR, except under SU(2): its sector blocks are not plain
+matrices, so the pivoted QR does not apply and the SVD bisection is used (as `_dd_select` falls back
+to `:svd_orth` there). An explicit `:rrqr` or `:svd` is returned as given.
+"""
+_resolve_rank_selection(rank_selection::Symbol) =
+    rank_selection === :auto ? (symmetry_mode() === :SU2 ? :svd : :rrqr) : rank_selection
+
 """
     _tail_ranks(row_weights, column_counts, eligible, allowance, cap) -> Vector{Int}
 
@@ -419,8 +435,7 @@ function _rrqr_tail_basis(
                     [vec(sum(abs2, factorization.R; dims = 2)) for factorization in factorizations],
                     [size(factorization.R, 2) for factorization in factorizations],
                     [
-                        count(pivot -> abs(pivot) > numerical_floor, diag(factorization.R)) for
-                        factorization in factorizations
+                        count(pivot -> abs(pivot) > numerical_floor, diag(factorization.R)) for factorization in factorizations
                     ],
                     allowance,
                     cap,

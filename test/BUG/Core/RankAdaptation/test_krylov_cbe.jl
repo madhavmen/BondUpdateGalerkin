@@ -50,12 +50,25 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
         chain_length, step_count, time_step = 8, 5, 0.1
         hamiltonian = xxz_mpo(chain_length; J = 1.0, delta = 0.0)
         state = neel_state(chain_length)
-        exact = exp(-im * step_count * time_step * Matrix(dense_heisenberg(chain_length; J = 1.0, delta = 0.0))) *
-                dense_state(state)
+        exact =
+            exp(
+                -im *
+                step_count *
+                time_step *
+                Matrix(dense_heisenberg(chain_length; J = 1.0, delta = 0.0)),
+            ) * dense_state(state)
         for _ = 1:step_count
-            cbe_bug_step!(state, hamiltonian, ComplexF64(-im * time_step); order = order,
-                tol_basis = 1e-6, tol_trunc = 1e-10, work_ceiling_rule = :maxdim,
-                rng = MersenneTwister(7), expansion = krylov_cbe_policy(arm))
+            cbe_bug_step!(
+                state,
+                hamiltonian,
+                ComplexF64(-im * time_step);
+                order = order,
+                tol_basis = 1e-6,
+                tol_trunc = 1e-10,
+                work_ceiling_rule = :maxdim,
+                rng = MersenneTwister(7),
+                expansion = krylov_cbe_policy(arm),
+            )
         end
         return norm(dense_state(state) - exact) / norm(exact)
     end
@@ -77,15 +90,26 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
         chain_length = 6
         pairs, onsite, jumps = _xx_model(chain_length)
         space = liouville_space([1, -1]; sym = :weak)
-        generator = lindblad_mpo(space, chain_length; pairs = pairs, onsite_h = onsite, jumps = jumps)
+        generator =
+            lindblad_mpo(space, chain_length; pairs = pairs, onsite_h = onsite, jumps = jumps)
         start = mpdo_product_state(space, [isodd(site) ? _NUP : I - _NUP for site = 1:chain_length])
         for arm in (:per_direction, :batched)
             rho = copy(start)
             for _ = 1:4
-                cbe_bug_step!(rho, generator, ComplexF64(0.1); order = 2, hermitian = false,
-                    tol_basis = 1e-6, tol_trunc = 1e-6, tol_expv = 1e-8, maxdim = 64,
-                    work_ceiling_rule = :maxdim, rng = MersenneTwister(7),
-                    expansion = krylov_cbe_policy(arm; depth = 0))
+                cbe_bug_step!(
+                    rho,
+                    generator,
+                    ComplexF64(0.1);
+                    order = 2,
+                    hermitian = false,
+                    tol_basis = 1e-6,
+                    tol_trunc = 1e-6,
+                    tol_expv = 1e-8,
+                    maxdim = 64,
+                    work_ceiling_rule = :maxdim,
+                    rng = MersenneTwister(7),
+                    expansion = krylov_cbe_policy(arm; depth = 0),
+                )
             end
             checks = mpdo_checks(rho, space)
             @test abs(checks.trace - 1) < 1e-5

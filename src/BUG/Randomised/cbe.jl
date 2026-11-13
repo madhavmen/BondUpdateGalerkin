@@ -238,7 +238,7 @@ end
 # ── the strategy the Core sweeps call (Core/RankAdaptation/basis_expansion.jl) ──
 
 """
-    DDQRExpansion(; mode = :rank_tail, fixed_width = 8, krylov_mode = :auto, ...)
+    DDQRExpansion(; mode = :rank_tail, fixed_width = 8, rank_selection = :auto, ...)
 
 The default [`BasisExpansion`](@ref) of `cbe_bug_step!`: each frame grows by the DD-projected,
 MPO-streamed, QR-only CBE ([`dd_cbe_expand`](@ref)), and the frontier sweeps sketch and estimate
@@ -247,9 +247,11 @@ their outside-space action with the sector-graded Gaussian probes of this file.
 The defaults are the most efficient settings measured on the U(1) XX chain (domain wall, L = 64,
 `tol_basis` 1e-2 to 1e-4; `benchmarks/XXT5/results/dw_L64`, `dw_branch_claims`): the single-sketch
 `:rank_tail` selection with an 8-column sketch, and the adaptive local Lanczos recurrence on every
-Hermitian step (`krylov_mode = :auto`). `:rank_tail` has no independent holdout; its accuracy rests
-on the order-2 global Krylov closure, so run it with `order >= 2` (and `closure_checks = true` where
-the accuracy must be certified). `mode = :adaptive` is the holdout-certified sequential controller.
+Hermitian step (`krylov_mode = :auto`). Its rank is read off one rank-revealing QR per sector
+(`rank_selection = :auto`; the SVD bisection `:svd` under SU(2)). `:rank_tail` has no independent
+holdout; its accuracy rests on the order-2 global Krylov closure, so run it with `order >= 2` (and
+`closure_checks = true` where the accuracy must be certified). `mode = :adaptive` is the
+holdout-certified sequential controller.
 """
 Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # The DD rank selection. :rank_tail (default): one sketch of `fixed_width` columns, the rank
@@ -273,10 +275,11 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # :rank_tail's acceptance: the sketch tail may keep at most this share of the bond's sample
     # allowance.
     tail_factor::Float64 = 0.10
-    # :rank_tail's rank pick on its one sketch: :svd bisects over SVD ranks (one SVD,
-    # reorthogonalisation and residual per candidate); :rrqr reads every rank's tail off one
-    # column-pivoted (rank-revealing) QR per charge sector. Abelian symmetries only.
-    rank_selection::Symbol = :svd
+    # :rank_tail's rank pick on its one sketch: :rrqr reads every rank's tail off one
+    # column-pivoted (rank-revealing) QR per charge sector (abelian symmetries only); :svd bisects
+    # over SVD ranks (one SVD, reorthogonalisation and residual per candidate). :auto is :rrqr,
+    # and :svd under SU(2), whose sector blocks are not plain matrices (`_resolve_rank_selection`).
+    rank_selection::Symbol = :auto
     holdout_width::Int = 4
     # 1 = existing sequential controller; >1 adds multiple charge-targeted
     # discovery blocks per independent holdout checkpoint.
@@ -324,13 +327,17 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
         ArgumentError("krylov_mode must be :auto, :lanczos or :arnoldi, got $(policy.krylov_mode)"),
     )
     # Refused here, once per step on the calling task, not inside a concurrent half-sweep.
-    policy.rank_selection in (:svd, :rrqr) || throw(
-        ArgumentError("rank_selection must be :svd or :rrqr, got $(policy.rank_selection)"),
+    policy.rank_selection in RANK_SELECTIONS || throw(
+        ArgumentError("rank_selection must be :auto, :rrqr or :svd, got $(policy.rank_selection)"),
     )
     (policy.rank_selection === :rrqr || (policy.krylov_cbe && policy.krylov_cbe_batch)) &&
         symmetry_mode() === :SU2 &&
-        throw(ArgumentError("the rank-revealing QR (rank_selection = :rrqr, krylov_cbe_batch) " *
-                            "needs an abelian symmetry; SU(2) uses rank_selection = :svd"))
+        throw(
+            ArgumentError(
+                "the rank-revealing QR (rank_selection = :rrqr, krylov_cbe_batch) " *
+                "needs an abelian symmetry; SU(2) uses rank_selection = :svd",
+            ),
+        )
     policy.krylov_mode === :auto || return policy
     fields = Dict(name => getfield(policy, name) for name in fieldnames(DDQRExpansion))
     fields[:krylov_mode] = hermitian ? :lanczos : :arnoldi

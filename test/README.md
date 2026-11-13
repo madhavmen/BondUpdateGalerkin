@@ -28,7 +28,7 @@ never against the code under test.
 | | `test_krylov_ranked.jl` | `krylov_rank_tol`: ranked against sequential Krylov directions at order 2 and 3. |
 | | `test_krylov_cbe.jl` | The chain on the CBE-augmented bond (`krylov_partner`) and the per-direction / batched CBE of its directions (`krylov_cbe`, `krylov_cbe_batch`): off by default, dense XX at order 1 against the standard chain's order-1 floor, and the driven-dissipative XX MPDO trace. |
 | `BUG/Randomised/` | `test_expansion.jl` | Test A on singular-value lists, and the DD-QR expansion on a two-spin entangling step. |
-| | `test_rrqr_tail.jl` | `rank_selection = :rrqr`: the cross-sector tail rule on plain row weights, the pivoted-QR tail as the exact residual, and the XX step against dense `exp(-i t H)` (U(1) and no symmetry) and free fermions. |
+| | `test_rrqr_tail.jl` | `rank_selection = :rrqr`: the default `:auto` resolved per symmetry, the cross-sector tail rule on plain row weights, the pivoted-QR tail as the exact residual, and the XX step against dense `exp(-i t H)` (U(1) and no symmetry, no less accurate than `:svd`) and free fermions. |
 | `BUG/TimeEvolution/` | `test_step_keep_states.jl` | Kept states (`keep_states`, `keep_tols`) and frames-only builds. |
 | | `test_parallel_half_sweeps.jl` | Parallel half-sweeps equal serial ones (order 1 and 2). |
 | | `test_fixtures_b155550.jl` | Regression against the frozen runs in `fixtures/b155550/` (XX chain under U(1) and without symmetry). |

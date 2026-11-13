@@ -8,7 +8,7 @@ many directions it keeps:
 
 | `mode` | probes and kept rank | certificate |
 |---|---|---|
-| `:rank_tail` (default) | one sketch of `fixed_width = 8` columns; the rank is the smallest whose tail on that sketch fits `tail_factor` of the bond's sample share, found by bisecting over SVD ranks (`rank_selection = :svd`, default) or read off one rank-revealing column-pivoted QR per sector (`:rrqr`, abelian symmetries) | none (uncertified heuristic); the order-2 global Krylov closure checks the state |
+| `:rank_tail` (default) | one sketch of `fixed_width = 8` columns; the rank is the smallest whose tail on that sketch fits `tail_factor` of the bond's sample share, read off one rank-revealing column-pivoted QR per sector (`rank_selection = :rrqr`, abelian symmetries) or found by bisecting over SVD ranks (`:svd`); the default `:auto` is `:rrqr`, and `:svd` under SU(2) | none (uncertified heuristic); the order-2 global Krylov closure checks the state |
 | `:adaptive` | incremental sketches grown until an independent holdout passes (`holdout_width`, `batch_blocks`) | independent holdout |
 | `:rank_adaptive` | the minimal rank per sector from a pilot sketch, confirmed on an independent holdout | independent holdout |
 | `:rank_fast` | as `:rank_adaptive` with a smaller pilot and holdout, at most 64 columns per draw | independent holdout |

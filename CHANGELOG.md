@@ -8,7 +8,11 @@ minor version may change the public API.
 ### Changed (numerical behaviour: XX-tuned defaults of `cbe_bug_step!`)
 
 - `DDQRExpansion()` is `mode = :rank_tail`, `fixed_width = 8` (was `:adaptive`): one 8-column DD
-  sketch, rank bisected on its own tail, no holdout. Accuracy rests on the order-2 closure.
+  sketch, rank from its own tail, no holdout. Accuracy rests on the order-2 closure.
+- `DDQRExpansion(rank_selection = :auto)`: `:rank_tail` reads every rank's tail off one
+  rank-revealing (column-pivoted) QR per charge sector (`:rrqr`) instead of bisecting over SVD ranks
+  (`:svd`, still available; used under SU(2)). The SVD bisection was ~46% of the CBE's time
+  (profile job 17955888).
 - `DDQRExpansion(krylov_mode = :auto)` (was `:arnoldi`): the local K/L and frontier Krylov
   enrichment uses adaptive Lanczos on a Hermitian step and Arnoldi with `hermitian = false`
   (`resolve_krylov_recurrence`).

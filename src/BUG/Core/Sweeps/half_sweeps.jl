@@ -141,29 +141,30 @@ function _krylov_direction_expander(
     if batches_krylov_directions(cx.expansion)
         collected = Any[]
         collect_direction = (frame_so_far, lifted) -> (push!(collected, lifted); (frame_so_far, 0))
-        finish = frame -> begin
-            isempty(collected) && return frame
-            start_time = time_ns()
-            grown, _ = expand_frame_directions(
-                cx.expansion,
-                frame,
-                collected,
-                opposite,
-                cx.mpo,
-                bond,
-                lch,
-                rch,
-                side;
-                cx.exkw...,
-                workcap = _cap_at(cx.wcap, bond),
-                ledger = ledger,
-                rng = rng,
-                kc = acc.kc,
-                version = bond,
-            )
-            acc.tcbe += (time_ns() - start_time) / 1e9
-            return grown
-        end
+        finish =
+            frame -> begin
+                isempty(collected) && return frame
+                start_time = time_ns()
+                grown, _ = expand_frame_directions(
+                    cx.expansion,
+                    frame,
+                    collected,
+                    opposite,
+                    cx.mpo,
+                    bond,
+                    lch,
+                    rch,
+                    side;
+                    cx.exkw...,
+                    workcap = _cap_at(cx.wcap, bond),
+                    ledger = ledger,
+                    rng = rng,
+                    kc = acc.kc,
+                    version = bond,
+                )
+                acc.tcbe += (time_ns() - start_time) / 1e9
+                return grown
+            end
         return (collect_direction, finish)
     end
     return (_direction_expander(acc, cx, opposite, bond, lch, rch, side, ledger, rng), identity)
