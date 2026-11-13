@@ -273,6 +273,10 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # :rank_tail's acceptance: the sketch tail may keep at most this share of the bond's sample
     # allowance.
     tail_factor::Float64 = 0.10
+    # :rank_tail's rank pick on its one sketch: :svd bisects over SVD ranks (one SVD,
+    # reorthogonalisation and residual per candidate); :rrqr reads every rank's tail off one
+    # column-pivoted (rank-revealing) QR per charge sector. Abelian symmetries only.
+    rank_selection::Symbol = :svd
     holdout_width::Int = 4
     # 1 = existing sequential controller; >1 adds multiple charge-targeted
     # discovery blocks per independent holdout checkpoint.
@@ -313,6 +317,10 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     policy.krylov_mode in (:auto, KRYLOV_RECURRENCES...) || throw(
         ArgumentError("krylov_mode must be :auto, :lanczos or :arnoldi, got $(policy.krylov_mode)"),
     )
+    # Refused here, once per step on the calling task, not inside a concurrent half-sweep.
+    policy.rank_selection in (:svd, :rrqr) || throw(
+        ArgumentError("rank_selection must be :svd or :rrqr, got $(policy.rank_selection)"),
+    )
     policy.krylov_mode === :auto || return policy
     fields = Dict(name => getfield(policy, name) for name in fieldnames(DDQRExpansion))
     fields[:krylov_mode] = hermitian ? :lanczos : :arnoldi
@@ -343,6 +351,7 @@ expand_frame(
     rank_initial_width = strategy.rank_initial_width,
     rank_floor = strategy.rank_floor,
     tail_factor = strategy.tail_factor,
+    rank_selection = strategy.rank_selection,
     holdout_width = strategy.holdout_width,
     batch_blocks = strategy.batch_blocks,
     cap_selection = strategy.cap_selection,

@@ -8,7 +8,7 @@ many directions it keeps:
 
 | `mode` | probes and kept rank | certificate |
 |---|---|---|
-| `:rank_tail` (default) | one sketch of `fixed_width = 8` columns; the rank bisected on that sketch's own tail (`tail_factor` of the bond's sample share) | none (uncertified heuristic); the order-2 global Krylov closure checks the state |
+| `:rank_tail` (default) | one sketch of `fixed_width = 8` columns; the rank is the smallest whose tail on that sketch fits `tail_factor` of the bond's sample share, found by bisecting over SVD ranks (`rank_selection = :svd`, default) or read off one rank-revealing column-pivoted QR per sector (`:rrqr`, abelian symmetries) | none (uncertified heuristic); the order-2 global Krylov closure checks the state |
 | `:adaptive` | incremental sketches grown until an independent holdout passes (`holdout_width`, `batch_blocks`) | independent holdout |
 | `:rank_adaptive` | the minimal rank per sector from a pilot sketch, confirmed on an independent holdout | independent holdout |
 | `:rank_fast` | as `:rank_adaptive` with a smaller pilot and holdout, at most 64 columns per draw | independent holdout |
@@ -39,7 +39,7 @@ Core/Sweeps/half_sweeps.jl ── expand_frame(::DDQRExpansion, ...)        (cbe
 | `sketch.jl` | `sector_graded_sketch` (Gaussian probes allotted per charge sector), the range-finder pass `_range_find`, the residual test Test B (`_sample_residual`), the sector boosts after a failed holdout (`_target_sectors!`), and `_record_sample!`. |
 | `range_finder.jl` | `_certified_range`, the numerical-rank search used by `exact = true` (the deterministic reference) and when the step gives no allocation; the expansion record `CBEExpansion`. |
 | `cbe.jl` | The sketch closures (a built `H Theta`, or the probe folded into the MPO contraction), the column helpers (`_alloc_columns`, `_boost!`, `_randomize_like`, `_trim_total`), and the `DDQRExpansion` strategy with its `BasisExpansion` methods. |
-| `dd_cbe.jl` | The kernels: `TwoSiteSketchOp` and `apply_two_site_sketch!` (the probe streamed through the MPO, never forming the two-site action), `RootOp`, `_dd_probe` (probes in the discarded space), `_thin_qr` and `_dd_select` (the sectorwise QR). |
+| `dd_cbe.jl` | The kernels: `TwoSiteSketchOp` and `apply_two_site_sketch!` (the probe streamed through the MPO, never forming the two-site action), `RootOp`, `_dd_probe` (probes in the discarded space), `_thin_qr` and `_dd_select` (the sectorwise QR, both on `_pivoted_qr_basis`), and the rank-revealing selection `_tail_ranks` / `_rrqr_tail_basis`. |
 | `dd_cbe_controller.jl` | `_dd_controller`: grows the probe width until an independent 4-column holdout passes, escalating to twice that and boosting under-sampled sectors. |
 | `dd_cbe_expand.jl` | `dd_cbe_expand`, one side of one bond, and `_resolve_parallel`. |
 

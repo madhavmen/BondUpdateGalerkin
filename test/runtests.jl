@@ -46,6 +46,7 @@ end
     # BUG/Randomised, BUG/TimeEvolution and BUG/ITE; the last compares the moved engine against
     # the frozen b155550 runs
     run_testfile("BUG/Randomised/test_expansion.jl")
+    run_testfile("BUG/Randomised/test_rrqr_tail.jl")
     run_testfile("BUG/ITE/test_schedules.jl")
     run_testfile("BUG/TimeEvolution/test_parallel_half_sweeps.jl")
     run_testfile("BUG/TimeEvolution/test_step_keep_states.jl")

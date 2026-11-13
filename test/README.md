@@ -27,6 +27,7 @@ never against the code under test.
 | | `test_krylov_defaults.jl` | `DDQRExpansion`'s defaults, `krylov_mode = :auto` resolved from `hermitian`, `_krylov_stop`, and the defaults reaching the step. |
 | | `test_krylov_ranked.jl` | `krylov_rank_tol`: ranked against sequential Krylov directions at order 2 and 3. |
 | `BUG/Randomised/` | `test_expansion.jl` | Test A on singular-value lists, and the DD-QR expansion on a two-spin entangling step. |
+| | `test_rrqr_tail.jl` | `rank_selection = :rrqr`: the cross-sector tail rule on plain row weights, the pivoted-QR tail as the exact residual, and the XX step against dense `exp(-i t H)` (U(1) and no symmetry) and free fermions. |
 | `BUG/TimeEvolution/` | `test_step_keep_states.jl` | Kept states (`keep_states`, `keep_tols`) and frames-only builds. |
 | | `test_parallel_half_sweeps.jl` | Parallel half-sweeps equal serial ones (order 1 and 2). |
 | | `test_fixtures_b155550.jl` | Regression against the frozen runs in `fixtures/b155550/` (XX chain under U(1) and without symmetry). |

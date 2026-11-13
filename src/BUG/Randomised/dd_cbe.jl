@@ -181,7 +181,21 @@ The new leg is built in `ref`'s arrow convention (`align_charge`), so
 `[frame | orthonormal_basis]` direct-sums directly. Abelian symmetries only (the block of a sector
 is then a plain matrix); callers use `_thin_orth_nonabelian` otherwise.
 """
-function _thin_qr(sketch, fl::Int, ref::TLIndex, tag::AbstractString, thr::Float64)
+_thin_qr(sketch, fl::Int, ref::TLIndex, tag::AbstractString, thr::Float64) =
+    _pivoted_qr_basis(sketch, fl, ref, tag) do factorizations
+        [count(pivot -> abs(pivot) > thr, diag(factorization.R)) for factorization in factorizations]
+    end
+
+"""
+    _pivoted_qr_basis(choose_ranks, sketch, fl, ref, tag) -> orthonormal_basis or nothing
+
+The sectorwise column-pivoted Householder QR behind [`_thin_qr`](@ref) and the rank-revealing
+selection [`_rrqr_tail_basis`](@ref). Each charge sector of leg `fl` is stacked into one matrix
+(rows: every other leg; columns: leg `fl`) and factorised once. Every sector is factorised before
+any is cut, because a rank rule may compare sectors: `choose_ranks(factorizations)` receives the
+factorisations in sector order and returns how many leading columns of each `Q` to keep.
+"""
+function _pivoted_qr_basis(choose_ranks, sketch, fl::Int, ref::TLIndex, tag::AbstractString)
     QD = length(Telum.inds(sketch))
     syms = symm(sketch)
     ydir = Telum.inds(sketch)[fl].dir
@@ -203,6 +217,8 @@ function _thin_qr(sketch, fl::Int, ref::TLIndex, tag::AbstractString, thr::Float
     newR = Array{eltype(first(values(blocks))),ndims(first(values(blocks)))}[]
     keep = Int[]
     space = similar(Telum.spaces(sketch)[fl], 0)
+    # Factorise every sector: (charge, its blocks, their matrices, leg permutation, factorisation).
+    sectors = []
     for charge in order
         ks = groups[charge]
         rmt1 = blocks[ks[1]]
@@ -225,8 +241,10 @@ function _thin_qr(sketch, fl::Int, ref::TLIndex, tag::AbstractString, thr::Float
         ]
         stacked = reduce(vcat, mats)
         size(stacked, 1) == 0 && continue
-        factorization = qr(stacked, ColumnNorm())
-        rank_kept = count(pivot -> abs(pivot) > thr, diag(factorization.R))
+        push!(sectors, (charge, ks, mats, perm, nd, qr(stacked, ColumnNorm())))
+    end
+    ranks = choose_ranks([sector[6] for sector in sectors])
+    for ((charge, ks, mats, perm, nd, factorization), rank_kept) in zip(sectors, ranks)
         rank_kept == 0 && continue
         Qm = Matrix(factorization.Q)[:, 1:rank_kept]
         qn = align_charge(syms, charge, ydir, ref.dir)
@@ -318,6 +336,105 @@ function _dd_select(frame, sketch, side::Symbol, kc::KernelCounters)
     kc.n_qr += 1
     orthonormal_basis === nothing || (kc.qr_rank += leg_dim(orthonormal_basis, fl))
     return (orthonormal_basis, :householder)
+end
+
+# ── rank-revealing QR selection (`:rank_tail`, `rank_selection = :rrqr`) ───────────────────
+
+"""
+    _tail_ranks(row_weights, column_counts, eligible, allowance, cap) -> Vector{Int}
+
+The fewest directions, per sector, whose discarded tail fits `allowance`. Sector `q`'s pivoted QR
+`Y_q P = Q R` leaves `||Y_q - Q_k Q_k' Y_q||_F^2 = sum_{i > k} ||R[i, :]||^2` when its first `k`
+columns are kept: `R` is upper triangular, so rows `i > k` hold the whole trailing block.
+`row_weights[q]` lists those `||R[i, :]||^2` and `column_counts[q]` the sector's probe columns
+`n_q`, so the estimate is `_sample_residual`'s, `sqrt(sum_q tail_q / n_q)`, and every rank's tail
+comes from the one factorisation. Directions are taken strongest first across sectors (the
+largest `row_weight / n_q` next) until the estimate fits `allowance` or `cap` are kept; a sector
+offers only its first `eligible[q]` rows (pivots above the numerical floor).
+"""
+function _tail_ranks(
+    row_weights::AbstractVector,
+    column_counts::AbstractVector,
+    eligible::AbstractVector,
+    allowance::Float64,
+    cap::Int,
+)
+    kept = zeros(Int, length(row_weights))
+    remaining = sum(
+        sum(weights; init = 0.0) / columns for
+        (weights, columns) in zip(row_weights, column_counts);
+        init = 0.0,
+    )
+    total = 0
+    while remaining > allowance^2 && total < cap
+        best_sector, best_gain = 0, 0.0
+        for sector in eachindex(row_weights)
+            next_row = kept[sector] + 1
+            next_row <= eligible[sector] || continue
+            gain = row_weights[sector][next_row] / column_counts[sector]
+            gain > best_gain && ((best_sector, best_gain) = (sector, gain))
+        end
+        best_sector == 0 && break     # no independent direction left
+        kept[best_sector] += 1
+        total += 1
+        remaining -= best_gain
+    end
+    return kept
+end
+
+"""
+    _rrqr_tail_basis(frame, projected, side, allowance, cap, kc) -> (basis, count)
+
+`:rank_tail`'s rank selection by a rank-revealing QR: one column-pivoted QR per charge sector of
+the DD-projected sketch `projected` gives the tail of every rank at once ([`_tail_ranks`](@ref)),
+where the SVD selection bisects over ranks with one SVD, reorthogonalisation and residual per
+candidate. At most `cap` directions are kept, the fewest whose tail estimate fits `allowance` (in
+residual units, the indicator's scale divided out). The kept columns pass the DD-QR second pass
+against `frame` (`_REORTH_KEEP`, as in [`_dd_select`](@ref)). Abelian symmetries only.
+"""
+function _rrqr_tail_basis(
+    frame,
+    projected,
+    side::Symbol,
+    allowance::Float64,
+    cap::Int,
+    kc::KernelCounters,
+)
+    symmetry_mode() === :SU2 && throw(
+        ArgumentError(
+            "rank_selection = :rrqr needs an abelian symmetry (SU(2) sector blocks are not " *
+            "plain matrices); use rank_selection = :svd",
+        ),
+    )
+    left = side === :left
+    fl = left ? 3 : 1
+    perp = left ? perp_component : perp_component_right
+    ref = Telum.inds(frame)[fl]
+    tag = left ? _TAG_DD_L : _TAG_DD_R
+    numerical_floor = _CBE_EPS * norm(projected)
+    basis, dt, db = _measure(
+        () -> begin
+            first_pass = _pivoted_qr_basis(projected, fl, ref, tag) do factorizations
+                _tail_ranks(
+                    [vec(sum(abs2, factorization.R; dims = 2)) for factorization in factorizations],
+                    [size(factorization.R, 2) for factorization in factorizations],
+                    [
+                        count(pivot -> abs(pivot) > numerical_floor, diag(factorization.R)) for
+                        factorization in factorizations
+                    ],
+                    allowance,
+                    cap,
+                )
+            end
+            first_pass === nothing ? nothing :
+            _thin_qr(perp(frame, first_pass), fl, ref, tag, _REORTH_KEEP)
+        end,
+    )
+    kc.t_qr += dt
+    kc.b_qr += db
+    kc.n_qr += 1
+    basis === nothing || (kc.qr_rank += leg_dim(basis, fl))
+    return (basis, basis === nothing ? 0 : leg_dim(basis, fl))
 end
 
 "The DD-QR backend this symmetry uses (`StepRecord.qr_backend`)."

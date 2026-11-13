@@ -16,7 +16,9 @@ width from [`_dd_controller`](@ref), which widens the probe until an independent
 allocation (`alloc === nothing`), or for the deterministic reference `exact = true` (the complete
 DD-projected probe), the numerical rank alone stops the search. Retained directions are bounded by
 the local room and the work ceiling; past the ceiling the first sectors in storage order are kept
-(`_trim_total`).
+(`_trim_total`). `mode = :rank_tail` picks its rank by bisecting over SVD ranks of its one sketch
+(`rank_selection = :svd`) or by one rank-revealing QR per sector (`:rrqr`,
+[`_rrqr_tail_basis`](@ref)).
 """
 function dd_cbe_expand(
     frame_pair::BondFrame,
@@ -44,11 +46,14 @@ function dd_cbe_expand(
     rank_initial_width::Int = 4,
     rank_floor::Int = 0,
     tail_factor::Float64 = 0.10,
+    rank_selection::Symbol = :svd,
     opposite_partner::Bool = false,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
     mode in (:adaptive, :fixed, :rank_adaptive, :rank_fast, :rank_tail) ||
         throw(ArgumentError("unknown DD mode: $mode"))
+    rank_selection in (:svd, :rrqr) ||
+        throw(ArgumentError("rank_selection must be :svd or :rrqr, got $rank_selection"))
     rank_initial_width >= 1 || throw(ArgumentError("rank_initial_width must be positive"))
     rank_floor >= 0 || throw(ArgumentError("rank_floor must be nonnegative"))
     0 < tail_factor <= 1 || throw(ArgumentError("tail_factor must lie in (0,1]"))
@@ -283,6 +288,9 @@ function dd_cbe_expand(
         # The local DD allocation already divides tol_basis over bonds and
         # sides. Do not replace it with an arbitrary relative threshold.
         limit = tail_factor * alloc.sample
+        # One rank-revealing (column-pivoted) QR per sector reads every rank's tail at once.
+        rank_selection === :rrqr &&
+            return _rrqr_tail_basis(frame, Y, side, limit / alloc.scale, rmax, kc)
         metric(k) = begin
             est, _, _ = _sample_residual(candidate(k), project, _ -> Y, _ -> Om, 1, wleg, side)
             indicator(alloc, est)
