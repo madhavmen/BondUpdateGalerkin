@@ -302,6 +302,10 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # bond, after the chain (`batches_krylov_directions`, `expand_frame_directions`): one probe, the
     # probe's half of the stream once, one rank-revealing QR. Abelian symmetries only.
     krylov_cbe_batch::Bool = false
+    # The batched sketch (`KRYLOV_CBE_SKETCHES`). :stacked: every direction on every probe column,
+    # one stream close and one P^D per direction. :mixed: each probe column on its own Gaussian
+    # combination of the directions, one stream close and one P^D per bond.
+    krylov_cbe_sketch::Symbol = :stacked
     # true: the state CBE of each half-sweep bond also builds the opposite-side partner of the
     # directions it selects (`partners_opposite_frame`, `_opposite_partner`), so the local Krylov
     # chain runs on `[V0, V_aug]` (left) / `[U0, U_aug]` (right) rather than on `V0` / `U0`. One
@@ -330,6 +334,7 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     policy.rank_selection in RANK_SELECTIONS || throw(
         ArgumentError("rank_selection must be :auto, :rrqr or :svd, got $(policy.rank_selection)"),
     )
+    _check_krylov_cbe_sketch(policy.krylov_cbe_sketch)
     (policy.rank_selection === :rrqr || (policy.krylov_cbe && policy.krylov_cbe_batch)) &&
         symmetry_mode() === :SU2 &&
         throw(

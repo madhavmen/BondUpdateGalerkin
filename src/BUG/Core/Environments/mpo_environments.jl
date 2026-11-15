@@ -450,12 +450,21 @@ end
     _stream_left_finish(left_amplitude, bond_partial, mpo, bond, lenv) -> TLArray
 
 The rest of [`_stream_left`](@ref): `left_amplitude` on the probe's half `bond_partial`, then the
-left MPO tensor and the left environment. Legs `(link_l, site_l, g)`.
+left MPO tensor and the left environment ([`_stream_left_close`](@ref)). Legs `(link_l, site_l, g)`.
 """
-function _stream_left_finish(left_amplitude, bond_partial, mpo::MPO, bond::Int, lenv::MPOLink)
+_stream_left_finish(left_amplitude, bond_partial, mpo::MPO, bond::Int, lenv::MPOLink) =
+    _stream_left_close(contract(left_amplitude, (3,), bond_partial, (1,)), mpo, bond, lenv)
+
+"""
+    _stream_left_close(site_partial, mpo, bond, lenv) -> TLArray
+
+The left MPO tensor and the left environment on `site_partial`, an amplitude on the probe's half,
+legs `(link_l, site_l, g, w_mid)`. Linear in `site_partial`, so a sum of partials closes once.
+Legs `(link_l, site_l, g)`.
+"""
+function _stream_left_close(site_partial, mpo::MPO, bond::Int, lenv::MPOLink)
     left_mpo_tensor = mpo[bond]
-    # (ℓ_l, s_l, g, w_mid), then (ℓ_l, g, w_l, s_bra_l)
-    site_partial = contract(left_amplitude, (3,), bond_partial, (1,))
+    # (ℓ_l, g, w_l, s_bra_l)
     with_left_mpo = contract(site_partial, (2, 4), left_mpo_tensor, (2, 4))
     if lenv.E === nothing
         partial = TLArray(deleteSingleton(with_left_mpo, 3))   # (ℓ_l, g, s_bra_l)
@@ -516,12 +525,22 @@ end
     _stream_right_finish(right_amplitude, bond_partial, mpo, bond, renv) -> TLArray
 
 The rest of [`_stream_right`](@ref): `right_amplitude` on the probe's half `bond_partial`, then
-the right MPO tensor and the right environment. Legs `(g, site_r, link_r)`.
+the right MPO tensor and the right environment ([`_stream_right_close`](@ref)). Legs
+`(g, site_r, link_r)`.
 """
-function _stream_right_finish(right_amplitude, bond_partial, mpo::MPO, bond::Int, renv::MPOLink)
+_stream_right_finish(right_amplitude, bond_partial, mpo::MPO, bond::Int, renv::MPOLink) =
+    _stream_right_close(contract(right_amplitude, (1,), bond_partial, (1,)), mpo, bond, renv)
+
+"""
+    _stream_right_close(site_partial, mpo, bond, renv) -> TLArray
+
+The right MPO tensor and the right environment on `site_partial`, an amplitude on the probe's
+half, legs `(site_r, link_r, g, w_mid)`. Linear in `site_partial`, as
+[`_stream_left_close`](@ref). Legs `(g, site_r, link_r)`.
+"""
+function _stream_right_close(site_partial, mpo::MPO, bond::Int, renv::MPOLink)
     right_mpo_tensor = mpo[bond+1]
-    # (s_r, ℓ_r, g, w_mid), then (ℓ_r, g, s_bra_r, w_r)
-    site_partial = contract(right_amplitude, (1,), bond_partial, (1,))
+    # (ℓ_r, g, s_bra_r, w_r)
     with_right_mpo = contract(site_partial, (1, 4), right_mpo_tensor, (2, 1))
     if renv.E === nothing
         partial = TLArray(deleteSingleton(with_right_mpo, 4))  # (ℓ_r, g, s_bra_r)

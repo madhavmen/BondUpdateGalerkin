@@ -42,7 +42,7 @@ Core/Sweeps/half_sweeps.jl ── expand_frame(::DDQRExpansion, ...)        (cbe
 | `dd_cbe.jl` | The kernels: `TwoSiteSketchOp` and `apply_two_site_sketch!` (the probe streamed through the MPO, never forming the two-site action), `RootOp`, `_dd_probe` (probes in the discarded space), `_thin_qr` and `_dd_select` (the sectorwise QR, both on `_pivoted_qr_basis`), and the rank-revealing selection `_tail_ranks` / `_rrqr_tail_basis`. |
 | `dd_cbe_controller.jl` | `_dd_controller`: grows the probe width until an independent 4-column holdout passes, escalating to twice that and boosting under-sampled sectors. |
 | `dd_cbe_expand.jl` | `dd_cbe_expand`, one side of one bond, and `_resolve_parallel`. |
-| `krylov_batch_cbe.jl` | `expand_frame_directions`: with `krylov_cbe` and `krylov_cbe_batch`, the CBE of all of a bond's local Krylov directions at once after the chain (one probe, the probe's half of the stream once, one rank-revealing QR on the stacked sketches). |
+| `krylov_batch_cbe.jl` | `expand_frame_directions`: with `krylov_cbe` and `krylov_cbe_batch`, the CBE of all of a bond's local Krylov directions at once after the chain (one probe, the probe's half of the stream once, one rank-revealing QR on the stacked sketches). With `krylov_cbe_sketch = :mixed` each probe column sketches its own Gaussian combination of the directions (`_gaussian_columns`), so the bond closes the stream and projects once on `fixed_width` columns. |
 
 `Core/` never names these functions: it calls the four `BasisExpansion` functions of
 `Core/RankAdaptation/basis_expansion.jl`.
