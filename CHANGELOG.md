@@ -50,6 +50,9 @@ minor version may change the public API.
 - `work_ceiling_rule = :bond_strict` and `:frame_root` (`bond_work_ceilings_strict`,
   `bond_frame_root_ceilings`); the transactional coupled DD/Krylov step (`coupled_dd_krylov.jl`).
 - `benchmarks/XXT5`: the large-system RSVD audit (`xx_large_rsvd_audit.jl`) and its analyses.
+- The in-chain CBE (`DDQRExpansion(krylov_cbe = true)`, per direction or batched) now combines
+  with the ranked Krylov rule (`krylov_rank_tol > 0`; was refused): the CBE grows the frame inside
+  the chain, and after it the ranked Krylov directions are selected outside that grown frame.
 
 ### Changed (numerical behaviour; methods and fixes from BUG-Julia's dissipative and QTT plans)
 

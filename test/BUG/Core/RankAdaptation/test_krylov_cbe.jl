@@ -5,7 +5,8 @@
 #   - dense XX chain (U(1) and no symmetry) against exp(-i t H), Krylov depth 4: the standard chain
 #     on V0 keeps an order-1 error floor; the chain on [V0, V_aug] (`krylov_partner`), the
 #     per-direction CBE of its directions (`krylov_cbe`) and the batched one (`krylov_cbe_batch`,
-#     stacked and mixed sketch) reach the order-2 accuracy at order 1;
+#     stacked and mixed sketch) reach the order-2 accuracy at order 1, the per-direction and the
+#     mixed batched CBE also under the ranked Krylov rule (`krylov_rank_tol`);
 #   - driven-dissipative XX MPDO (test_liouville.jl OS-U3), order 2: the in-chain CBEs keep the
 #     trace to 1e-5 (the standard chain 9.7e-5, depth scan kscan3 17937902).
 # Seconds.
@@ -103,7 +104,7 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
     end
 
     # Relative state error after 5 steps of 0.1 from the Neel state, XX chain L = 8.
-    function dense_error(symmetry, arm, order)
+    function dense_error(symmetry, arm, order; krylov_rank_tol = 0.0)
         set_symmetry!(symmetry)
         clear_fusion_cache!()
         chain_length, step_count, time_step = 8, 5, 0.1
@@ -125,6 +126,7 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
                 tol_basis = 1e-6,
                 tol_trunc = 1e-10,
                 work_ceiling_rule = :maxdim,
+                krylov_rank_tol = krylov_rank_tol,
                 rng = MersenneTwister(7),
                 expansion = krylov_cbe_policy(arm),
             )
@@ -140,6 +142,12 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
         for arm in (:partner, :per_direction, :batched, :mixed)
             arm_error = dense_error(symmetry, arm, 1)
             @test arm_error < 2 * reference
+        end
+        # The ranked Krylov rule (`krylov_rank_tol` at tol_basis) with the CBE inside the chain
+        # (per direction) and after it (batched, mixed sketch): the ranked directions are taken
+        # outside the frame the CBE grew.
+        for arm in (:per_direction, :mixed)
+            @test dense_error(symmetry, arm, 1; krylov_rank_tol = 1e-6) < 2 * reference
         end
     end
 

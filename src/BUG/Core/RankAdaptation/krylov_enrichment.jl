@@ -215,8 +215,13 @@ Krylov direction (`expands_krylov_directions`). It is called for every scored di
 on; the seed is the state, whose CBE the bond already ran) whose weight exceeds `alloc.krylov`. `lifted = weight * ||seed|| * v_k` is the direction at its
 size in the step, so the CBE's residual test reads it on the state's own scale. The chain's
 operator is not touched: the CBE grows only the frame, never the opposite isometry the one-site
-operator was built on, so the Lanczos and Arnoldi recurrences stay exact. Not combined with the
-ranked rule.
+operator was built on, so the Lanczos and Arnoldi recurrences stay exact.
+
+With the ranked rule and `expand_direction` together, the CBE grows the frame inside the chain and
+the ranked rule only collects; at the end every candidate is projected out of the frame the CBE
+grew (a candidate measured before a later CBE may overlap its directions), and the ranked
+selection appends to that frame. Without a CBE the frame stays `start_frame` and the candidates
+are already outside it.
 """
 function _krylov_enrich(
     seed,
@@ -238,9 +243,6 @@ function _krylov_enrich(
     fl = side === :left ? 3 : 1
     allow = alloc.krylov
     ranked = alloc.krylov_rank > 0
-    ranked &&
-        expand_direction !== nothing &&
-        throw(ArgumentError("krylov_cbe cannot be combined with krylov_rank_tol"))
     # the ranked rule's collected residuals, and how many came from Test D directions
     candidates, n_test_d_candidates = Any[], 0
     frame = start_frame
@@ -255,7 +257,7 @@ function _krylov_enrich(
         first ? (eta_c = eta) : (eta_d = max(eta_d, eta))
         eta > allow || return true
         if ranked
-            # `frame` stays `start_frame`: every candidate is measured against the same frame
+            # only the in-chain CBE grows `frame` here; the ranking happens after the chain
             push!(candidates, TLArray(weight * residual))
             first || (n_test_d_candidates += 1)
             return true
@@ -298,9 +300,15 @@ function _krylov_enrich(
     capped = kb.capped
     # increase the frame with augmented state
     if ranked
-        frame, added, fits =
-            _append_ranked(start_frame, candidates, side, alloc.krylov_rank, workcap)
-        added_d = n_test_d_candidates > 0 ? added : 0
+        # Measured against the frame the in-chain CBE grew, not the frame each candidate saw.
+        pool =
+            frame === start_frame ? candidates :
+            [TLArray(perp(frame, candidate)) for candidate in candidates]
+        frame, ranked_added, fits =
+            _append_ranked(frame, pool, side, alloc.krylov_rank, workcap)
+        # `added` and `added_d` hold only the in-chain CBE's directions so far
+        added += ranked_added
+        n_test_d_candidates > 0 && (added_d += ranked_added)
         capped |= !fits
     end
     return (
