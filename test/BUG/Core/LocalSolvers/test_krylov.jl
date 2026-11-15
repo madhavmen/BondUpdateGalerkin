@@ -123,6 +123,21 @@ diag_exact(scale, tau, v) =
               1e-9 * norm(root_exact(:radau2, -0.3 + 0.0im))
     end
 
+    @testset "stiff decay: the convergence test is measured against the answer" begin
+        # One slow and one fast decaying sector: the first Ritz value is their weighted mean, deep
+        # in the decay, so exp(tau T_1) e_1 and Saad's tail are both tiny. Judged against the
+        # input, depth 1 "converged" and returned exp(tau <A>) x, practically zero (the stiff heat
+        # Laplacian case); judged against the answer, the recurrence runs on to the slow sector.
+        slow_charge = first(charges)
+        scale = s -> s[1][1] == slow_charge ? -1.0 : -1e4
+        tau = 0.1 + 0.0im
+        exact = diag_exact(scale, tau, xe)
+        for hermitian in (true, false), substeps in (1, 0)
+            y = expv(diag_apply(scale), tau, xe; hermitian, conv_tol = 1e-12, substeps)
+            @test norm(y - exact) < 1e-10 * norm(exact)
+        end
+    end
+
     @testset "reorth=true spans the same space as the bare recurrence" begin
         scale = s -> 0.5 * s[1][1] + 1.0
         y0 = expv(diag_apply(scale), -0.5im, xe; hermitian = true, reorth = false)
@@ -170,6 +185,21 @@ diag_exact(scale, tau, v) =
         d = get_krylov_log()[end]
         disable_krylov_log()
         @test d == length(Telum.spaces(xe)[3])
+    end
+
+    @testset "a large generator still stops at the true Krylov dimension" begin
+        # ||A|| ~ 1e6 (a fine-grid Laplacian): past the invariant subspace the residual is roundoff
+        # on the scale of ||A v||, ~1e-10, which an absolute 1e-13 floor took for a new direction
+        scale = s -> 1e6 * (0.5 * s[1][1] + 1.0)
+        tau = 1e-6 + 0.0im
+        for hermitian in (true, false)
+            enable_krylov_log()
+            y = expv(diag_apply(scale), tau, xe; hermitian = hermitian)
+            depth = get_krylov_log()[end]
+            disable_krylov_log()
+            @test depth == length(Telum.spaces(xe)[3])
+            @test norm(y - diag_exact(scale, tau, xe)) < 1e-10 * norm(xe)
+        end
     end
 
     @testset "zero input returns zero" begin

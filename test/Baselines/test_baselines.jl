@@ -6,6 +6,7 @@ using Test, LinearAlgebra
 import JSON, Random
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB, BondUpdateGalerkin.QTTS
 using BondUpdateGalerkin.Baselines
+import BondUpdateGalerkin.Baselines: _dense_expv
 
 include(joinpath(@__DIR__, "..", "common", "dense_reference.jl"))
 include(joinpath(@__DIR__, "..", "common", "free_fermion.jl"))
@@ -61,5 +62,15 @@ sz_profile(psi) = real.(magnetisation(copy(psi))) ./ real(overlap(psi, psi))
         end
         exact = exp(0.2 * (-1im - m.gamma) * op_dense(m.H0)) * vec(tt_dense(initial))
         @test _relerr(vec(tt_dense(qtt_cores(psi))), exact) < 1e-8
+    end
+
+    @testset "stiff decay: the dense expv tail is measured against the answer" begin
+        # depth 1 sees exp(0.1 <v, A v>) ~ 1e-153: an absolute tail test stops there and returns
+        # ~0, while the slow mode survives with weight exp(-0.1) / sqrt(6)
+        rates = [1.0, 10.0, 100.0, 1e3, 1e4, 1e4]
+        generator = Diagonal(-rates)
+        start = fill(1 / sqrt(6), 6) .+ 0im
+        evolved, _ = _dense_expv(x -> generator * x, start, 0.1; tol = 1e-12)
+        @test _relerr(evolved, exp.(-0.1 .* rates) .* start) < 1e-10
     end
 end

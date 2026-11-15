@@ -64,6 +64,7 @@ end
     run_testfile("QTTS/Tooling/test_cores.jl")
     run_testfile("QTTS/Tooling/test_operators.jl")
     run_testfile("QTTS/Tooling/test_derivatives.jl")
+    run_testfile("QTTS/Tooling/test_parity.jl")
     run_testfile("QTTS/Models/Heston/test_heston.jl")
     run_testfile("QTTS/Models/GrossPitaevskii/test_gross_pitaevskii.jl")
     run_testfile("QTTS/Tooling/test_nonlinear_step.jl")

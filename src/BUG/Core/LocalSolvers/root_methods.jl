@@ -87,18 +87,36 @@ tail [`_tail`](@ref) at `step`, guarded against cancellation in real time: the l
 endpoint entry alone can vanish while the residual over the step does not (`T_2` with eigenvalue
 gap `2 pi / |step|` stops at depth 2 with an O(1) error). In real time the error is at most
 `|step| betak int_0^1 |[exp(s step T_k)]_{k,1}| ds`, which this samples. Other steps (imaginary
-time, loss) keep the endpoint value: their coefficients carry per-`s` shifts. A stop test passes
-its threshold as `above`: once the tail reaches it the answer is known, so a step that is not
-converging costs one coefficient evaluation, as without the guard.
+time, loss) keep the endpoint value: their coefficients carry per-`s` shifts, and the value is
+measured against the answer when the answer is the smaller ([`_tail_vs_answer`](@ref)). A stop
+test passes its threshold as `above`: once the tail reaches it the answer is known, so a step that
+is not converging costs one coefficient evaluation, as without the guard.
 """
 function _tail_sup(evalcoeff, step::ComplexF64, betak::Float64; above::Float64 = Inf)
-    tail = _tail(first(evalcoeff(step)), betak)
-    iszero(real(step)) || return tail
+    coeff = first(evalcoeff(step))
+    tail = _tail(coeff, betak)
+    iszero(real(step)) || return _tail_vs_answer(tail, coeff)
     for node = 1:(_TAIL_NODES-1)
         tail >= above && return tail
         tail = max(tail, _tail(first(evalcoeff(step * (node / _TAIL_NODES))), betak))
     end
     return tail
+end
+
+"""
+    _tail_vs_answer(tail, coeff) -> Float64
+
+A non-unitary step's tail divided by `min(1, ||exp(step T_k) e_1||)`, so a decaying step is judged
+against the answer it bounds. In a stiff decay every entry of `exp(step T_k) e_1` is tiny from the
+first Ritz value on, so the absolute tail passes any threshold at depth 1 and the solve returns
+`exp(step <v|A|v>) v`: the 2^10-point heat Laplacian at `step = 5e-3` came back at 1e-23 of its
+true norm. A growing step keeps the absolute test, the stricter of the two. An underflowed answer
+cannot be judged, so it never counts as converged.
+"""
+function _tail_vs_answer(tail::Float64, coeff::Vector{ComplexF64})
+    answer = norm(coeff)
+    answer == 0 && return Inf
+    return tail / min(answer, 1.0)
 end
 
 """
@@ -201,7 +219,9 @@ function _shifted_gmres(
     hess_matrix = zeros(ComplexF64, maxiter + 1, maxiter)
     ys, res, sig, nmv = Vector{Vector{ComplexF64}}(), Inf, zero(ComplexF64), 0
     for krylov_step = 1:maxiter
-        next_vector = _cgs2!(hess_matrix, krylov_step, basis, apply(basis[krylov_step]))
+        image = apply(basis[krylov_step])
+        image_norm = norm(image)
+        next_vector = _cgs2!(hess_matrix, krylov_step, basis, image)
         nmv += 1
         next_norm = norm(next_vector)
         hess_matrix[krylov_step+1, krylov_step] = next_norm
@@ -223,7 +243,11 @@ function _shifted_gmres(
             stage_residuals[:, system_index] = ds[system_index] * beta_e1 - system_matrix * coords
         end
         res = norm(stage_residuals * transpose(Wt))
-        (next_norm < tol || res <= target || krylov_step == maxiter) && break
+        (
+            _krylov_breakdown(next_norm, image_norm, tol) ||
+            res <= target ||
+            krylov_step == maxiter
+        ) && break
         push!(basis, TLArray((1.0 / next_norm) * next_vector))
     end
     return ([_combine(coords, basis[1:length(coords)], 1.0) for coords in ys], res, nmv, sig)

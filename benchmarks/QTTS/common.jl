@@ -116,6 +116,51 @@ function gp_dense_rk4(m::GPModel, v0::AbstractVector, t0::Real, T::Real; dt::Rea
     return v
 end
 
+"""
+    gp_shedding_problem(bits, box; gamma, relax_time = 2.0, maxdim = 128) -> (grid, model, start_cores)
+
+The vortex-shedding fixture: a homogeneous condensate (g = 1, mu = 1, no trap) in a periodic
+`box x box` square of `2^bits` points per axis, a paddle swept along x at speed 1.5 and ramped down
+(`GPPaddle`), damping `gamma`. The start is the uniform condensate n = mu / g relaxed in imaginary
+time for `relax_time` around the resting paddle (`gp_ground_state!`, order 2, step 0.1), with its
+initial norm restored.
+"""
+function gp_shedding_problem(
+    bits::Int,
+    box::Real;
+    gamma::Real,
+    relax_time::Real = 2.0,
+    maxdim::Int = 128,
+)
+    grid = qtt_grid(bits, bits; x = (-box / 2, box / 2), y = (-box / 2, box / 2))
+    paddle = GPPaddle(10.0, -box / 4, 1.5, box / 3 / 1.5, 2.0, 1.0, box / 6, 0.0, 0.5)
+    model = gp_model(grid; gnl = 1.0, gamma = gamma, mu = 1.0, omega = 0.0, paddle = paddle)
+    psi_start = qtt_mps(qtt_separable(grid, x -> 1.0 + 0im, y -> 1.0 + 0im))
+    resting_paddle = GPPaddle(
+        paddle.height,
+        paddle.x_start,
+        0.0,
+        1e9,
+        0.0,
+        paddle.width_x,
+        paddle.width_y,
+        paddle.y_c,
+        paddle.smooth,
+    )
+    relaxation_model =
+        gp_model(grid; gnl = 1.0, gamma = 0.0, mu = 1.0, omega = 0.0, paddle = resting_paddle)
+    start_norm = qtt_l2norm(psi_start, grid)^2
+    relax_time > 0 && gp_ground_state!(
+        psi_start,
+        relaxation_model,
+        uniform_schedule(0.1, round(Int, relax_time / 0.1));
+        order = 2,
+        maxdim = maxdim,
+    )
+    qtt_normalize!(psi_start, grid; N = start_norm)
+    return grid, model, qtt_cores(psi_start)
+end
+
 "A grid field of TT cores, flattened on the grid index."
 grid_vec(A, g) = vec(qtt_values(A, g))
 

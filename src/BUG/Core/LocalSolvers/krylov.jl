@@ -28,6 +28,63 @@ const _EXPV_SAFE_EXPONENT = 60.0
 steps reproduce the unshifted arithmetic bit for bit and nothing already measured moves."
 const _EXPV_SHIFT_TRIGGER = 30.0
 
+"""
+    _krylov_breakdown(residual_norm, image_norm, threshold) -> Bool
+
+Whether the Krylov space has closed: the orthogonalised residual is below `threshold` relative to
+the image `||A v||` it came from (absolute while `||A v|| <= 1`). Past an invariant subspace the
+residual is roundoff on the scale of `||A v||`. An absolute floor takes that noise for a new
+direction when `||A||` is large, and normalising it gives a vector far from orthogonal to the basis:
+on a 2-dimensional Z2 sector of the 2^10-point heat Laplacian (`||A v|| ~ 1e6`) the residual was
+1e-10 and the next Lanczos vector 0.9 parallel to the last.
+"""
+_krylov_breakdown(residual_norm::Real, image_norm::Real, threshold::Real) =
+    residual_norm <= threshold * max(1.0, image_norm)
+
+"Lanczos residuals below this fraction of `||A v||` are reorthogonalised before the breakdown test."
+const _NEAR_BREAKDOWN = 1e-6
+
+"""
+    _reorthogonalize_near_breakdown(residual, residual_norm, image_norm, basis;
+                                    inner = tensor_inner, materialize = TLArray)
+        -> (residual, residual_norm)
+
+The three-term recurrence keeps the residual orthogonal to the last two vectors only, and its loss
+of orthogonality to the rest grows like `eps ||A|| / beta`. Near an invariant subspace the residual
+is then mostly roundoff along the basis, too large for [`_krylov_breakdown`](@ref) to recognise:
+an 8-dimensional Z2 sector of the heat Laplacian closed at depth 8 with `beta / ||A v||` up to 1e-9,
+and the normalised residual was 0.9 parallel to the basis. Below [`_NEAR_BREAKDOWN`] the residual is
+orthogonalised twice against the whole basis (CGS2), so a genuine closure drops to roundoff and a
+genuine direction is kept orthogonal. Above it the residual is returned unchanged.
+"""
+function _reorthogonalize_near_breakdown(
+    residual,
+    residual_norm::Real,
+    image_norm::Real,
+    basis;
+    inner = tensor_inner,
+    materialize = TLArray,
+)
+    residual_norm < _NEAR_BREAKDOWN * max(1.0, image_norm) || return residual, residual_norm
+    residual = _cgs2_against(residual, basis; inner = inner, materialize = materialize)
+    return residual, norm(residual)
+end
+
+"`residual` orthogonalised twice against every vector of the orthonormal `basis` (CGS2)."
+function _cgs2_against(residual, basis; inner = tensor_inner, materialize = TLArray)
+    for _pass = 1:2
+        correction = nothing
+        for basis_vector in basis
+            coefficient = inner(basis_vector, residual)
+            correction =
+                correction === nothing ? coefficient * basis_vector :
+                correction + coefficient * basis_vector
+        end
+        correction === nothing || (residual = materialize(residual - correction))
+    end
+    return residual
+end
+
 "Promote a tensor to ComplexF64 so real inputs can take a complex `tau`."
 _as_complex(tensor) = TLArray(tensor * (1.0 + 0.0im))
 
@@ -185,6 +242,7 @@ function lanczos_expv(
         # `residual` starts as the image `A v` and is orthogonalised in place into the Lanczos
         # residual; `diag_entry` and `offdiag_entry` are the tridiagonal's alpha and beta
         residual = apply(basis_vector)
+        image_norm = norm(residual)
         total += 1
         diag_entry = real(tensor_inner(basis_vector, residual))
         push!(alpha, diag_entry)
@@ -193,7 +251,10 @@ function lanczos_expv(
         # the step this basis will actually take; set once the loop ends (or converges early)
         for _ = 2:maxiter
             offdiag_entry = norm(residual)
-            offdiag_entry < tol && break           # genuine breakdown: the space is exhausted
+            residual, offdiag_entry =
+                _reorthogonalize_near_breakdown(residual, offdiag_entry, image_norm, basis)
+            # genuine breakdown: the space is exhausted
+            _krylov_breakdown(offdiag_entry, image_norm, tol) && break
             if conv_tol > 0                        # genuine convergence: the answer stopped moving
                 vals, vecs = _tridiag_eigen(alpha, betas)
                 trial_tail = _tail_sup(
@@ -208,6 +269,7 @@ function lanczos_expv(
             basis_vector = TLArray((1.0 / offdiag_entry) * residual)
             push!(basis, basis_vector)
             residual = apply(basis_vector)
+            image_norm = norm(residual)
             total += 1
             diag_entry = real(tensor_inner(basis_vector, residual))
             push!(alpha, diag_entry)
@@ -394,12 +456,14 @@ function arnoldi_expv(
         betak = 0.0
 
         for krylov_step = 1:maxiter
-            residual = _cgs2!(hess_matrix, krylov_step, basis, apply(basis[krylov_step]))
+            image = apply(basis[krylov_step])
+            image_norm = norm(image)
+            residual = _cgs2!(hess_matrix, krylov_step, basis, image)
             total += 1
             basis_dim = krylov_step
             residual_norm = norm(residual)
             betak = residual_norm
-            residual_norm < tol && break
+            _krylov_breakdown(residual_norm, image_norm, tol) && break
             if conv_tol > 0
                 leading_block = hess_matrix[1:basis_dim, 1:basis_dim]
                 trial_tail = _tail_sup(

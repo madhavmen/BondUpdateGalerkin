@@ -23,11 +23,26 @@ end
 # ── Krylov exponentials ──
 
 """
+The a-posteriori estimate `|h_{k+1,k} dt [exp(dt H_k)]_{k,1}|` of a depth-`k` Krylov exponential
+(`propagator = exp(dt H_k)`), measured against the answer `|exp(dt H_k) e_1|` when that has
+decayed below 1. With an absolute test a strongly decaying substep (forward damping of stiff
+modes) stops on a basis whose answer is itself below `tol`, and the state collapses; the BUG
+roots use the same measure (`_tail_vs_answer`).
+"""
+function _relative_krylov_tail(subdiagonal::Number, dt::Number, propagator::AbstractMatrix)
+    depth = size(propagator, 1)
+    tail = abs(subdiagonal * dt) * abs(propagator[depth, 1])
+    answer = norm(view(propagator, :, 1))
+    answer == 0 && return Inf
+    return tail / min(answer, 1.0)
+end
+
+"""
     _dense_expv(apply, v, tau; tol = 1e-12, m = 30) -> (w, napply)
 
-`exp(tau A) v` by Arnoldi with the a-posteriori estimate `|h_{m+1,m} [exp(tau H_m)]_{m,1}|`: the
-basis stops at the first depth whose estimate fits `tol` (relative), and at depth `m` the substep
-is halved until it does.
+`exp(tau A) v` by Arnoldi with the a-posteriori estimate `|h_{m+1,m} [exp(tau H_m)]_{m,1}|`,
+relative to the answer (`_relative_krylov_tail`): the basis stops at the first depth whose
+estimate fits `tol`, and at depth `m` the substep is halved until it does.
 """
 function _dense_expv(apply, v::AbstractArray, tau::Number; tol::Real = 1e-12, m::Int = 30)
     nv = norm(v)
@@ -62,7 +77,7 @@ function _dense_expv(apply, v::AbstractArray, tau::Number; tol::Real = 1e-12, m:
                 break
             end
             # stop the basis as soon as the estimate for this substep fits `tol`
-            if j < m && abs(Hm[j+1, j] * dt) * abs(exp(dt .* Hm[1:j, 1:j])[j, 1]) <= tol
+            if j < m && _relative_krylov_tail(Hm[j+1, j], dt, exp(dt .* Hm[1:j, 1:j])) <= tol
                 k = j
                 break
             end
@@ -70,7 +85,7 @@ function _dense_expv(apply, v::AbstractArray, tau::Number; tol::Real = 1e-12, m:
         end
         while true
             E = exp(dt .* Hm[1:k, 1:k])
-            err = happy ? 0.0 : abs(Hm[k+1, k] * dt) * abs(E[k, 1])
+            err = happy ? 0.0 : _relative_krylov_tail(Hm[k+1, k], dt, E)
             if err <= tol || abs(dt) < 1e-12 * abs(tau)
                 w = beta .* sum(E[i, 1] .* Vs[i] for i = 1:k)
                 rem -= dt
@@ -86,7 +101,8 @@ end
     tt_expv(apply, C, tau; m = 16, tol = 1e-10, maxdim = 256, tol_trunc = 1e-12) -> (TT, info)
 
 `exp(tau A) C` by Arnoldi on TT vectors (every new vector compressed at `tol_trunc`): the basis
-stops at the first depth whose estimate `|h_{m+1,m} tau [exp(tau H_m)]_{m,1}|` fits `tol`, and at
+stops at the first depth whose estimate `|h_{m+1,m} tau [exp(tau H_m)]_{m,1}|`, relative to the
+answer (`_relative_krylov_tail`), fits `tol`, and at
 depth `m` the substep is halved until it does. A stable global reference with no backward
 substep.
 """
@@ -126,7 +142,7 @@ function tt_expv(
             end
             # stop at the first depth whose estimate fits `tol` for this substep: every further
             # vector costs 2j TT recompressions (Gram-Schmidt, two passes)
-            if j < m && abs(Hm[j+1, j] * dt) * abs(exp(dt .* Hm[1:j, 1:j])[j, 1]) <= tol
+            if j < m && _relative_krylov_tail(Hm[j+1, j], dt, exp(dt .* Hm[1:j, 1:j])) <= tol
                 k = j
                 break
             end
@@ -134,7 +150,7 @@ function tt_expv(
         end
         while true
             E = exp(dt .* Hm[1:k, 1:k])
-            err = happy ? 0.0 : abs(Hm[k+1, k] * dt) * abs(E[k, 1])
+            err = happy ? 0.0 : _relative_krylov_tail(Hm[k+1, k], dt, E)
             if err <= tol || abs(dt) < 1e-12 * abs(tau)
                 w = tt_lincomb(
                     [(beta * E[i, 1], Vs[i]) for i = 1:k];

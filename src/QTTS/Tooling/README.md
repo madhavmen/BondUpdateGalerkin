@@ -11,6 +11,7 @@ operator cores are `(w_l, out, in, w_r)`. They become Telum tensors only at the 
 | `derivatives.jl` | 1D shift and finite-difference operators from the binary carry automaton (`qtt_shift`, `qtt_derivative`, `qtt_diag_1d`, boundary conditions `QTT_BCS`); no `2^n` object is formed. |
 | `operator_assembly.jl` | 2D operators as sums of Kronecker products of 1D chains: `qtt_op`, `qtt_d`, `qtt_coord_diag`. |
 | `state_adapter.jl` | Dense cores to and from `BUG` types under `:none`: `qtt_mps`, `qtt_cores`, `qtt_to_mpo`, `qtt_mpo_cores`, `qtt_apply`, `qtt_l2norm`. |
+| `parity.jl` | Reflection-parity charged states and MPOs under `:Z2` for cell-centred grids, where x -> -x flips every bit of an axis: Hadamard (Walsh) transform per site, Z2 (one axis) or Z2 x Z2 (two axes, grouped or interleaved) bond charges, sector bonds compressed to the field's QTT ranks (`qtt_parity_weights`, `qtt_parity_mps`, `qtt_parity_mpo`, `qtt_parity_cores`, `qtt_parity_mpo_cores`). |
 | `sampling.jl` | `qtt_normalize!` (in the physical quadrature) and `qtt_sample` (point reads, never densified). |
 | `frames.jl` | `QTTFrames`: the root space of a BUG step on dense cores, implementing the stage solver's frame interface (`frame_state`, `frame_project`, `frame_operator_matrix`, `frame_conj`, `frame_root_envs`, `root_envs_matrix`, `root_envs_kron_sum`, `frame_defect`, `frame_miss`). |
 | `stage_fields.jl` | `StageFieldOps`: the stage field and Jacobian on fixed frames by root environments per summand (`stage_field_ops`, `stage_field`, `stage_jacobian`, `stage_linear_envs`). |

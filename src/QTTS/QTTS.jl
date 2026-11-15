@@ -29,6 +29,7 @@ include("Elementwise/pointwise.jl")
 include("Elementwise/products.jl")
 include("Tooling/mpo_algebra.jl")
 include("Tooling/state_adapter.jl")
+include("Tooling/parity.jl")
 include("Tooling/sampling.jl")
 include("Tooling/derivatives.jl")
 include("Tooling/operator_assembly.jl")
@@ -55,6 +56,8 @@ export op_identity, op_scale, op_add, op_lincomb, op_compress, op_adjoint, op_tr
 export op_compose, op_diag, op_apply, op_dense, op_ket_bra
 # the BUG state and MPO (Tooling/state_adapter.jl)
 export qtt_mps, qtt_cores, qtt_to_mpo, qtt_mpo_cores, qtt_l2norm, qtt_apply
+# reflection-parity (Z2 / Z2 x Z2) charged states and MPOs (Tooling/parity.jl)
+export qtt_parity_weights, qtt_parity_mps, qtt_parity_mpo, qtt_parity_cores, qtt_parity_mpo_cores
 # derivatives and operator assembly (Tooling/derivatives.jl, Tooling/operator_assembly.jl)
 export QTT_BCS, qtt_shift, qtt_derivative, qtt_diag_1d, qtt_d, qtt_coord_diag, qtt_op
 # Heston (Models/Heston)

@@ -13,7 +13,9 @@ DD/frame projector is applied in `score`, not in `applyH`, so it does not break 
 recurrence. Each direction gets the same residual-integral weight and the same frame scoring as
 [`_arnoldi_chain`](@ref); the stop is `_krylov_stop`'s. A complex diagonal element (a
 non-Hermitian generator) throws. Past depth 20 every other column is reorthogonalised against
-the whole basis, against the loss of orthogonality to converged Ritz directions.
+the whole basis, against the loss of orthogonality to converged Ritz directions; at any depth,
+Simon's estimate of that loss ([`_lanczos_omega`](@ref)) triggers a full CGS2 pass of the new
+vector and of the next one once it passes `sqrt(eps)` (partial reorthogonalisation).
 """
 function _lanczos_chain(
     unit_seed,
@@ -30,8 +32,14 @@ function _lanczos_chain(
     Hm = zeros(ComplexF64, maxdepth + 1, maxdepth + 1)
     closed, capped, n_h1 = false, false, 0
     previous_beta = 0.0
+    # Simon's orthogonality estimates <v_j, v_k> of the current and previous vector, and the
+    # running ||H|| estimate they are measured in
+    omega_current, omega_previous = [1.0], Float64[]
+    operator_norm = 0.0
+    reorthogonalize_next = false
     for lanczos_step = 1:maxdepth
         image = applyH(vs[lanczos_step])
+        image_norm = norm(image)
         n_h1 += 1
         lanczos_step > 1 && (image = _kconc(image - previous_beta * vs[lanczos_step-1]))
         alpha = _kinner(vs[lanczos_step], image)
@@ -54,7 +62,27 @@ function _lanczos_chain(
             correction === nothing || (image = _kconc(image - correction))
         end
         beta = norm(image)
-        beta <= _KRY_BREAKDOWN && (closed = true; break)
+        operator_norm = max(operator_norm, abs(real(alpha)) + beta + previous_beta)
+        omega_next =
+            _lanczos_omega(omega_current, omega_previous, Hm, lanczos_step, beta, operator_norm)
+        if reorthogonalize_next || maximum(abs, view(omega_next, 1:lanczos_step)) > sqrt(eps())
+            # the loss of orthogonality reached semi-orthogonality: CGS2 against the whole basis,
+            # then once more on the next vector, which inherits the leak through the recurrence
+            image = _cgs2_against(image, vs; inner = _kinner, materialize = _kconc)
+            beta = norm(image)
+            omega_next[1:lanczos_step] .= eps()
+            reorthogonalize_next = !reorthogonalize_next
+        end
+        omega_previous, omega_current = omega_current, omega_next
+        image, beta = _reorthogonalize_near_breakdown(
+            image,
+            beta,
+            image_norm,
+            vs;
+            inner = _kinner,
+            materialize = _kconc,
+        )
+        _krylov_breakdown(beta, image_norm, _KRY_BREAKDOWN) && (closed = true; break)
         Hm[lanczos_step+1, lanczos_step] = beta
         Hm[lanczos_step, lanczos_step+1] = beta
         new_vector = _kconc((1.0 / beta) * image)
@@ -68,4 +96,45 @@ function _lanczos_chain(
     end
     closed || (capped = true)                    # depth bound with weight left
     return (basis = vs, weights = weights, n_h1 = n_h1, closed = closed, capped = capped)
+end
+
+"""
+    _lanczos_omega(omega_current, omega_previous, Hm, step, beta, operator_norm) -> omega_next
+
+Simon's recurrence (H. D. Simon, Math. Comp. 42, 115 (1984)) for the loss of orthogonality
+`omega_next[j] ~ <v_j, v_{step+1}>` of the three-term recurrence, from its coefficients alone:
+with `H v_j = beta_{j-1} v_{j-1} + alpha_j v_j + beta_j v_{j+1}`,
+
+    beta_k w_{k+1,j} = beta_j w_{k,j+1} + (alpha_j - alpha_k) w_{k,j} + beta_{j-1} w_{k,j-1}
+                       - beta_{k-1} w_{k-1,j},
+
+each term enlarged by the rounding `eps ||H||` it carries; `w_{k+1,k} = eps ||H|| / beta_k` and
+`w_{k+1,k+1} = 1`. `omega_current` holds `w_{k, 1:k}`, `omega_previous` `w_{k-1, 1:k-1}`; the
+`alpha_j` and `beta_j` (`j < k`) are read off the tridiagonal `Hm`, `beta = beta_k`. An estimate,
+not a measurement: it costs O(k) scalars where measuring costs k inner products.
+"""
+function _lanczos_omega(
+    omega_current::Vector{Float64},
+    omega_previous::Vector{Float64},
+    Hm::AbstractMatrix,
+    step::Int,
+    beta::Real,
+    operator_norm::Real,
+)
+    omega_next = zeros(step + 1)
+    beta > 0 || return fill!(omega_next, Inf)          # breakdown: the closure test decides
+    rounding = eps() * operator_norm
+    alpha_step = real(Hm[step, step])
+    beta_before = step > 1 ? real(Hm[step, step-1]) : 0.0
+    for index = 1:(step-1)
+        coupling =
+            real(Hm[index+1, index]) * omega_current[index+1] +
+            (real(Hm[index, index]) - alpha_step) * omega_current[index] -
+            beta_before * omega_previous[index]
+        index > 1 && (coupling += real(Hm[index, index-1]) * omega_current[index-1])
+        omega_next[index] = (coupling + copysign(2rounding, coupling)) / beta
+    end
+    omega_next[step] = rounding / beta
+    omega_next[step+1] = 1.0
+    return omega_next
 end

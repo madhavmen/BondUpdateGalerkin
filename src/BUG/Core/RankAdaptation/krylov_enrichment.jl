@@ -9,7 +9,7 @@ _tagW(bond::Int) = "cbeW,$bond"
 _tagZ(bond::Int) = "cbeZ,$bond"
 
 # The residual below which the Krylov space has genuinely CLOSED -- an invariant subspace, not a
-# convergence judgement.
+# convergence judgement -- relative to `||H v||` once that exceeds one (`_krylov_breakdown`).
 const _KRY_BREAKDOWN = 1e-13
 
 # ── step 3: residual-driven K/L Krylov enrichment (Tests C and D) ──

@@ -32,35 +32,14 @@ const ORDERS = round.(Int, env_list("VS_ORDERS", "2,3,4"))
 const MAXDIM = env_int("VS_MAXDIM", 128)
 mkpath(OUTPUT_DIR)
 
-g = qtt_grid(BITS, BITS; x = (-BOX / 2, BOX / 2), y = (-BOX / 2, BOX / 2))
-paddle = GPPaddle(10.0, -BOX / 4, 1.5, BOX / 3 / 1.5, 2.0, 1.0, BOX / 6, 0.0, 0.5)
-model = gp_model(g; gnl = 1.0, gamma = 0.1, mu = 1.0, omega = 0.0, paddle = paddle)
 # start: the uniform condensate n = mu / g, relaxed in imaginary time around the resting paddle
-psi_start = qtt_mps(qtt_separable(g, x -> 1.0 + 0im, y -> 1.0 + 0im))
-resting_paddle = GPPaddle(
-    paddle.height,
-    paddle.x_start,
-    0.0,
-    1e9,
-    0.0,
-    paddle.width_x,
-    paddle.width_y,
-    paddle.y_c,
-    paddle.smooth,
-)
-relaxation_model =
-    gp_model(g; gnl = 1.0, gamma = 0.0, mu = 1.0, omega = 0.0, paddle = resting_paddle)
-start_norm = qtt_l2norm(psi_start, g)^2
-relaxation_time = env_float("VS_RELAX", 2.0)
-relaxation_time > 0 && gp_ground_state!(
-    psi_start,
-    relaxation_model,
-    uniform_schedule(0.1, round(Int, relaxation_time / 0.1));
-    order = 2,
+g, model, start_cores = gp_shedding_problem(
+    BITS,
+    BOX;
+    gamma = 0.1,
+    relax_time = env_float("VS_RELAX", 2.0),
     maxdim = MAXDIM,
 )
-qtt_normalize!(psi_start, g; N = start_norm)
-start_cores = qtt_cores(psi_start)
 snapshot_times = collect(SNAPSHOT_EVERY:SNAPSHOT_EVERY:FINAL_TIME)
 
 # the reference trajectory at the snapshot times

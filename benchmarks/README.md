@@ -10,9 +10,13 @@ repeats; record the machine and thread count with every result and compare only 
 | `kernels/step_scaling.jl` | median time and allocations of one step against chi | BUG order 2 and two-site TDVP at the same chi |
 | `QTTS/ordering_ranks.jl` | rank and error of a nonlinear GP run | grouped and interleaved QTT orderings |
 | `QTTS/vortex_shedding.jl` | GP vortex shedding behind a paddle: observables, vortex charges, rank, error against dense RK4 | BUG p = 2/3/4, TDVP2 (lagged, consistent), split-dissipation TDVP |
+| `QTTS/gp_dissipation_bug_vs_tdvp2.jl` | the same shedding problem per damping gamma: error and bond growth, observables against dense RK4, TDVP2 steps to match BUG at h = 0.1 | BUG p = 1 (frozen density) and 2, a TDVP2 step ladder |
+| `QTTS/heat_parity_bug_vs_tdvp2.jl` | 1D heat equation on reflection-charge (Z2) QTT states: TDVP2 steps to match BUG at dt = 0.1 per viscosity | BUG p = 1 and 2 (Z2 and no-symmetry control), a TDVP2 step ladder |
 
-`QTTS/common.jl` holds the shared CSV writer and the independent sparse finite-difference
-references. Run times are not yet recorded.
+`QTTS/common.jl` holds the shared CSV writer, the independent sparse finite-difference
+references and the shedding fixture (`gp_shedding_problem`). `QTTS/plot_gp_dissipation.py
+<out>` plots the gamma runs (error and bond growth, observables, matched accuracy). Run times are
+not yet recorded.
 
 At small sizes (a few minutes in all; `out` is any results directory):
 
@@ -22,4 +26,7 @@ julia --project benchmarks/QMB/ClosedSystem/xx_bug_vs_tdvp2.jl "$out" 12 20
 julia --project benchmarks/kernels/step_scaling.jl "$out" 16 "8,16"
 OR_OUT="$out" OR_N=4 OR_T=0.4 julia --project benchmarks/QTTS/ordering_ranks.jl
 VS_OUT="$out" VS_N=5 VS_BOX=16 VS_T=1 VS_SNAP=0.5 VS_HS=0.05 VS_ORDERS=2 VS_RELAX=0.5 VS_REFDT=1e-3 \n    julia --project benchmarks/QTTS/vortex_shedding.jl
+GD_OUT="$out" GD_N=6 GD_T=1 GD_SNAP=0.5 GD_GAMMAS=0,1 GD_TDVP_HS=0.1,0.05 GD_RELAX=0.5 \
+    julia -t 2 --project benchmarks/QTTS/gp_dissipation_bug_vs_tdvp2.jl
+python benchmarks/QTTS/plot_gp_dissipation.py "$out"
 ```

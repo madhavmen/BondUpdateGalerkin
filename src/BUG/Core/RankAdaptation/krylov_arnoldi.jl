@@ -26,6 +26,7 @@ function _arnoldi_chain(
     Hm = zeros(ComplexF64, maxdepth + 1, maxdepth + 1)
     for krylov_step = 1:maxdepth
         image = applyH(vs[end])
+        image_norm = norm(image)
         nh += 1
         # CGS2 against EVERY previous vector, the correction accumulated lazily and subtracted
         # ONCE per pass: `2m` materialisations per solve instead of `m^2` (a per-vector update
@@ -43,7 +44,7 @@ function _arnoldi_chain(
         end
         residual_norm = norm(image)
         # Invariant subspace: nothing further exists.
-        residual_norm <= _KRY_BREAKDOWN && (closed = true; break)
+        _krylov_breakdown(residual_norm, image_norm, _KRY_BREAKDOWN) && (closed = true; break)
         Hm[krylov_step+1, krylov_step] = residual_norm
         new_vector = _kconc((1.0 / residual_norm) * image)
         push!(vs, new_vector)
