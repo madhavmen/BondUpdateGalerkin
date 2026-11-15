@@ -239,7 +239,8 @@ function policy_specs(basis_tol)
                 holdout_width = 2,
                 acceptance_factor = 0.6,
                 batch_blocks = 1,
-                cap_selection = :svd,
+                cap_selection = :ranked,
+                rank_selection = :svd,   # the SVD cap these saved results were made with
                 krylov_mode = :lanczos,
             ),
             (work_ceiling_rule = :bond, bond_ceiling_factor = 1.2),
@@ -250,7 +251,8 @@ function policy_specs(basis_tol)
                 holdout_width = 2,
                 acceptance_factor = 0.6,
                 batch_blocks = 2,
-                cap_selection = :svd,
+                cap_selection = :ranked,
+                rank_selection = :svd,   # the SVD cap these saved results were made with
                 krylov_mode = :lanczos,
             ),
             (work_ceiling_rule = :bond, bond_ceiling_factor = 1.2),
@@ -261,7 +263,8 @@ function policy_specs(basis_tol)
                 holdout_width = 2,
                 acceptance_factor = 0.6,
                 batch_blocks = 3,
-                cap_selection = :svd,
+                cap_selection = :ranked,
+                rank_selection = :svd,   # the SVD cap these saved results were made with
                 krylov_mode = :lanczos,
             ),
             (work_ceiling_rule = :bond, bond_ceiling_factor = 1.2),

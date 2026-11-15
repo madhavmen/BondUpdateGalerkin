@@ -11,6 +11,17 @@ implementation constant; tests 2, 4, 8).
 """
 const _DD_HOLDOUT = 4
 # this is a hand set value. A smaller holdout is also fine.
+
+"""
+The accepted `cap_selection` values: `:storage` trims a capped block to its first sectors in
+storage order; `:ranked` keeps its strongest directions by the rank pick of `rank_selection`
+([`_ranked_bases`](@ref); this was `:svd` while the pick was always an SVD).
+"""
+const CAP_SELECTIONS = (:storage, :ranked)
+
+_check_cap_selection(cap_selection::Symbol) =
+    cap_selection in CAP_SELECTIONS ||
+    throw(ArgumentError("cap_selection must be :storage or :ranked, got $cap_selection"))
 """
     _dd_controller(frame, side, draw, sketch, project, initial_width, wcap, ncap, alloc, ledger;
                    kc, holdout_width, audit, holdout, trace) -> (dd_basis, status)
@@ -38,6 +49,7 @@ function _dd_controller(
     holdout_width::Int = _DD_HOLDOUT,
     batch_blocks::Int = 1,
     cap_selection::Symbol = :storage,
+    rank_selection::Symbol = :auto,
     audit::Bool = false,
     holdout = width -> draw(width, nothing),
     trace::Union{Nothing,Vector} = nothing,
@@ -45,8 +57,7 @@ function _dd_controller(
 )
     0 < acceptance_factor <= 1 || throw(ArgumentError("acceptance_factor must lie in (0,1]"))
     1 <= batch_blocks <= 8 || throw(ArgumentError("batch_blocks must lie in 1:8"))
-    cap_selection in (:storage, :svd) ||
-        throw(ArgumentError("cap_selection must be :storage or :svd"))
+    _check_cap_selection(cap_selection)
     left = side === :left
     # `fl` is the frame's new (growing) leg, `wleg` the probe-width leg of a sketch block.
     fl, wleg = left ? (3, 1) : (1, 3)
@@ -66,36 +77,16 @@ function _dd_controller(
         room = ncap - current
         room <= 0 && return 0
         if leg_dim(new_basis, fl) > room
-            if cap_selection === :svd
-                # A rank-revealing SVD of the THIN double-discarded sketch, not
-                # of the full two-site tensor. On a tight cap, choose the
-                # globally strongest sampled directions across U(1) sectors,
-                # rather than the first sectors in storage order. Charge
-                # symmetry is preserved by Telum's block-SVD.
-                (svd_basis, dt, db) = _measure(
-                    () -> begin
-                        off = TLArray(
-                            left ? perp_component(aug, sketched) :
-                            perp_component_right(aug, sketched),
-                        )
-                        legs = left ? (1, 2) : (2, 3)
-                        result = svd(
-                            off,
-                            legs,
-                            _TAG_K,
-                            _TAG_KR;
-                            Nkeep = room,
-                            cutoff = _rank_cut(0.0, off, norm(off)),
-                            get_lists = true,
-                        )
-                        isempty(result.kept_list) ? nothing :
-                        left ? _reortho_left(aug, TLArray(result.U)) :
-                        _reortho_right(aug, TLArray(permutedims(result.U, (3, 1, 2))))
-                    end,
+            if cap_selection === :ranked
+                # The rank pick (`_ranked_bases`: the rank-revealing QR, the SVD with
+                # `rank_selection = :svd`) of the THIN double-discarded sketch, not of
+                # the full two-site tensor. On a tight cap, choose the globally
+                # strongest sampled directions across U(1) sectors, rather than the
+                # first sectors in storage order. Both keep the charge blocks.
+                off = TLArray(
+                    left ? perp_component(aug, sketched) : perp_component_right(aug, sketched),
                 )
-                kc.t_qr += dt
-                kc.b_qr += db
-                new_basis = svd_basis
+                new_basis = _ranked_bases(aug, off, side, rank_selection, kc)(room)
             else
                 new_basis = _trim_total(new_basis, fl, room)
             end
@@ -129,11 +120,12 @@ function _dd_controller(
         any(((charge, _),) -> sector_dim(frame, fl, charge) == 0, Telum.spaces(dd_basis)[fl])
 
     # Rank-cap selection needs OVERSAMPLING: otherwise a cap of one new bond
-    # direction gives a single QR vector and the SVD never gets to rank the
+    # direction gives a single QR vector and the ranking never sees the
     # competing charge sectors. Keep only a tiny <=4-column extra pool, drawn
     # through the same matrix-free MPO streaming path.
     width =
-        cap_selection === :svd ? clamp(max(initial_width, ncap + min(4, ncap)), 1, max(wcap, 1)) :
+        cap_selection === :ranked ?
+        clamp(max(initial_width, ncap + min(4, ncap)), 1, max(wcap, 1)) :
         clamp(initial_width, 1, max(min(wcap, ncap), 1))
     last = draw(width, nothing)
     last === nothing && return (nothing, :empty)

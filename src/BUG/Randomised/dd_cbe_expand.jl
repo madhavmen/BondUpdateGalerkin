@@ -19,6 +19,9 @@ the local room and the work ceiling; past the ceiling the first sectors in stora
 (`_trim_total`). `mode = :rank_tail` picks its rank by one rank-revealing QR per sector of its one
 sketch (`rank_selection = :rrqr`, [`_rrqr_tail_basis`](@ref)) or by bisecting over its SVD ranks
 (`:svd`); the default `:auto` is `:rrqr`, `:svd` under SU(2) ([`_resolve_rank_selection`](@ref)).
+Every other ranked pick follows `rank_selection` too ([`_ranked_bases`](@ref)): the candidate
+ranks of `:rank_adaptive` / `:rank_fast`, `:fixed`'s `fixed_rank` and the controller's
+`cap_selection = :ranked`.
 """
 function dd_cbe_expand(
     frame_pair::BondFrame,
@@ -61,8 +64,7 @@ function dd_cbe_expand(
         fixed_width < 1 &&
         throw(ArgumentError("rank_tail requires positive fixed_width"))
     1 <= batch_blocks <= 8 || throw(ArgumentError("batch_blocks must be in 1:8"))
-    cap_selection in (:storage, :svd) ||
-        throw(ArgumentError("cap_selection must be :storage or :svd"))
+    _check_cap_selection(cap_selection)
     mode === :fixed &&
         (fixed_width < 1 || fixed_rank < 1) &&
         throw(ArgumentError("fixed mode requires positive fixed_width and fixed_rank"))
@@ -121,9 +123,10 @@ function dd_cbe_expand(
     select(Om) = (first(_dd_select(frame, sketch(Om), side, kc)), 0.0)
 
     # A separate rank-adaptive controller ranks the small U(1)-resolved DD sketch
-    # by its singular vectors and uses *held-out MPO actions* to choose the MINIMUM
-    # retained rank. The original QR controller only adapts discovery width; it
-    # usually keeps every QR direction in the initial block.
+    # (`_ranked_bases`: the rank-revealing QR, its SVD with `rank_selection = :svd`)
+    # and uses *held-out MPO actions* to choose the MINIMUM retained rank. The
+    # original QR controller only adapts discovery width; it usually keeps every QR
+    # direction in the initial block.
     #
     # Candidate and validation sketches never share Gaussian draws. The first
     # validation can be used to choose k, so a second independent confirmation is
@@ -148,34 +151,15 @@ function dd_cbe_expand(
             norm(Y) <= _CBE_EPS && return (nothing, 0)
             # The full discarded-space matrix is never formed. Reuse this same
             # MPO sketch for EVERY candidate DD rank during binary search.
-            legs = left ? (1, 2) : (2, 3)
             rmax = min(cap, width)
             if rmax < min(rank_floor, cap) && width < maxprobe
                 width = min(maxprobe, 2 * width)
                 continue
             end
-            rank_cache = Dict{Int,Any}()
-            function selected(k)
-                k == 0 && return nothing
-                haskey(rank_cache, k) && return rank_cache[k]
-                fac = svd(
-                    Y,
-                    legs,
-                    _TAG_K,
-                    _TAG_KR;
-                    Nkeep = k,
-                    cutoff = _rank_cut(0.0, Y, norm(Y)),
-                    get_lists = true,
-                )
-                result =
-                    isempty(fac.kept_list) ? nothing :
-                    left ? _reortho_left(frame, TLArray(fac.U)) :
-                    _reortho_right(frame, TLArray(permutedims(fac.U, (3, 1, 2))))
-                rank_cache[k] = result
-                return result
-            end
+            # Every candidate rank from one factorisation of this sketch.
+            selected = _ranked_bases(frame, Y, side, rank_selection, kc)
             # Cache one independent holdout for ALL rank candidates. A minimal
-            # satisfactory k is found by logarithmically many small block SVDs.
+            # satisfactory k is found by logarithmically many holdout tests.
             Ho = draw(holdout_width, nothing)
             Ho === nothing && return (selected(rmax), rmax)
             ledger === nothing || (ledger.n_holdout += leg_dim(Ho, wleg))
@@ -263,34 +247,15 @@ function dd_cbe_expand(
         ledger === nothing || (ledger.n_probes += leg_dim(Om, wleg))
         Y = TLArray(project(sketch(Om)))
         norm(Y) <= _CBE_EPS && return (nothing, 0)
-        legs = left ? (1, 2) : (2, 3)
         rmax = min(cap, leg_dim(Om, wleg))
-        cache = Dict{Int,Any}()
-        function candidate(k)
-            k <= 0 && return nothing
-            haskey(cache, k) && return cache[k]
-            fac = svd(
-                Y,
-                legs,
-                _TAG_K,
-                _TAG_KR;
-                Nkeep = k,
-                cutoff = _rank_cut(0.0, Y, norm(Y)),
-                get_lists = true,
-            )
-            B =
-                isempty(fac.kept_list) ? nothing :
-                left ? _reortho_left(frame, TLArray(fac.U)) :
-                _reortho_right(frame, TLArray(permutedims(fac.U, (3, 1, 2))))
-            cache[k] = B
-            return B
-        end
         # The local DD allocation already divides tol_basis over bonds and
         # sides. Do not replace it with an arbitrary relative threshold.
         limit = tail_factor * alloc.sample
         # One rank-revealing (column-pivoted) QR per sector reads every rank's tail at once.
         _resolve_rank_selection(rank_selection) === :rrqr &&
             return _rrqr_tail_basis(frame, Y, side, limit / alloc.scale, rmax, kc)
+        # `rank_selection = :svd`: bisect over the SVD's ranks on the sketch's own tail.
+        candidate = _ranked_bases(frame, Y, side, :svd, kc)
         metric(k) = begin
             est, _, _ = _sample_residual(candidate(k), project, _ -> Y, _ -> Om, 1, wleg, side)
             indicator(alloc, est)
@@ -324,34 +289,15 @@ function dd_cbe_expand(
             # The fixed-knob comparison is not validated, but its sketch work is real.
             ledger.n_probes += leg_dim(probe, wleg)
         end
-        # A fair fixed-rank RSVD baseline: SVD of the *projected sketch*.
-        # Unlike taking the first QR columns (sector/storage order), this keeps
-        # the most significant sampled singular directions across charge sectors.
+        # A fair fixed-rank RSVD baseline: the `fixed_rank` strongest directions of the
+        # *projected sketch* across charge sectors (`_ranked_bases`), not the first QR
+        # columns in sector/storage order.
         fixed_basis = if probe === nothing
             nothing
         else
             Y = TLArray(project(sketch(probe)))
-            if norm(Y) <= _CBE_EPS
-                nothing
-            else
-                legs = left ? (1, 2) : (2, 3)
-                out = svd(
-                    Y,
-                    legs,
-                    _TAG_K,
-                    _TAG_KR;
-                    Nkeep = min(fixed_rank, cap),
-                    cutoff = _rank_cut(0.0, Y, norm(Y)),
-                    get_lists = true,
-                )
-                if isempty(out.kept_list)
-                    nothing
-                elseif left
-                    _reortho_left(frame, TLArray(out.U))
-                else
-                    _reortho_right(frame, TLArray(permutedims(out.U, (3, 1, 2))))
-                end
-            end
+            norm(Y) <= _CBE_EPS ? nothing :
+            _ranked_bases(frame, Y, side, rank_selection, kc)(min(fixed_rank, cap))
         end
         (fixed_basis, fixed_basis === nothing ? 0 : leg_dim(fixed_basis, fl))
     elseif alloc === nothing || exact
@@ -386,6 +332,7 @@ function dd_cbe_expand(
             holdout_width = holdout_width,
             batch_blocks = batch_blocks,
             cap_selection = cap_selection,
+            rank_selection = rank_selection,
             audit = audit,
             acceptance_factor = acceptance_factor,
         )

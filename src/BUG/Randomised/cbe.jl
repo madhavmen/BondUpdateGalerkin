@@ -248,7 +248,8 @@ The defaults are the most efficient settings measured on the U(1) XX chain (doma
 `tol_basis` 1e-2 to 1e-4; `benchmarks/XXT5/results/dw_L64`, `dw_branch_claims`): the single-sketch
 `:rank_tail` selection with an 8-column sketch, and the adaptive local Lanczos recurrence on every
 Hermitian step (`krylov_mode = :auto`). Its rank is read off one rank-revealing QR per sector
-(`rank_selection = :auto`; the SVD bisection `:svd` under SU(2)). `:rank_tail` has no independent
+(`rank_selection = :auto`; the SVD bisection `:svd` under SU(2)), as is every ranked pick of the
+other modes. `:rank_tail` has no independent
 holdout; its accuracy rests on the order-2 global Krylov closure, so run it with `order >= 2` (and
 `closure_checks = true` where the accuracy must be certified). `mode = :adaptive` is the
 holdout-certified sequential controller.
@@ -275,17 +276,21 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # :rank_tail's acceptance: the sketch tail may keep at most this share of the bond's sample
     # allowance.
     tail_factor::Float64 = 0.10
-    # :rank_tail's rank pick on its one sketch: :rrqr reads every rank's tail off one
-    # column-pivoted (rank-revealing) QR per charge sector (abelian symmetries only); :svd bisects
-    # over SVD ranks (one SVD, reorthogonalisation and residual per candidate). :auto is :rrqr,
-    # and :svd under SU(2), whose sector blocks are not plain matrices (`_resolve_rank_selection`).
+    # The rank pick of every ranked DD selection. :rank_tail on its one sketch: :rrqr reads every
+    # rank's tail off one column-pivoted (rank-revealing) QR per charge sector (abelian symmetries
+    # only); :svd bisects over SVD ranks (one SVD, reorthogonalisation and residual per
+    # candidate). The candidate ranks of :rank_adaptive / :rank_fast, :fixed's fixed_rank and
+    # cap_selection = :ranked take the strongest directions of the same factorisation
+    # (`_ranked_bases`). :auto is :rrqr, and :svd under SU(2), whose sector blocks are not plain
+    # matrices (`_resolve_rank_selection`).
     rank_selection::Symbol = :auto
     holdout_width::Int = 4
     # 1 = existing sequential controller; >1 adds multiple charge-targeted
     # discovery blocks per independent holdout checkpoint.
     batch_blocks::Int = 1
-    # :storage = historical first-sector trimming; :svd = dominant singular
-    # vectors of the THIN projected DD sketch if the 1.2*chi_b rank cap binds.
+    # :storage = historical first-sector trimming; :ranked (formerly :svd) = the strongest
+    # directions of the THIN projected DD sketch by the rank pick of `rank_selection` if the
+    # 1.2*chi_b rank cap binds (`CAP_SELECTIONS`).
     cap_selection::Symbol = :storage
     acceptance_factor::Float64 = 1.0
     # The local Krylov recurrence of the K/L frames and the frontier sweeps: :auto (Lanczos on a
@@ -335,6 +340,7 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
         ArgumentError("rank_selection must be :auto, :rrqr or :svd, got $(policy.rank_selection)"),
     )
     _check_krylov_cbe_sketch(policy.krylov_cbe_sketch)
+    _check_cap_selection(policy.cap_selection)
     (policy.rank_selection === :rrqr || (policy.krylov_cbe && policy.krylov_cbe_batch)) &&
         symmetry_mode() === :SU2 &&
         throw(

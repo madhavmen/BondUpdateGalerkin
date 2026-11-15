@@ -80,8 +80,8 @@ function expand_frame_directions(
             mixed || return [
                 left ?
                 _stream_left_finish(amplitude(direction), probe_half, mpo, bond, lenv) :
-                _stream_right_finish(amplitude(direction), probe_half, mpo, bond, renv) for
-                direction in directions
+                _stream_right_finish(amplitude(direction), probe_half, mpo, bond, renv)
+                for direction in directions
             ]
             # Direction k on the probe half with column j weighted by c_kj; leg 2 is the width.
             weight_scale = 1 / sqrt(length(directions))
@@ -143,11 +143,8 @@ function _gaussian_columns(tensor, leg::Int, rng::AbstractRNG, scale::Float64)
     for slot in eachindex(labels)
         tensor.isdefined[slot] || continue
         values = _sector_block(tensor, slot)
-        weights = get!(
-            () -> scale .* randn(rng, size(values, leg)),
-            sector_weights,
-            labels[slot][leg],
-        )
+        weights =
+            get!(() -> scale .* randn(rng, size(values, leg)), sector_weights, labels[slot][leg])
         shape = ntuple(axis -> axis == leg ? length(weights) : 1, ndims(values))
         scaled = values .* reshape(weights, shape)
         scaled_blocks === nothing && (scaled_blocks = typeof(scaled)[])

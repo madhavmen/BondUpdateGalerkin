@@ -13,6 +13,12 @@ minor version may change the public API.
   rank-revealing (column-pivoted) QR per charge sector (`:rrqr`) instead of bisecting over SVD ranks
   (`:svd`, still available; used under SU(2)). The SVD bisection was ~46% of the CBE's time
   (profile job 17955888).
+- Every other ranked DD pick follows `rank_selection` too, so it is the rank-revealing QR by
+  default instead of an SVD: the candidate ranks of `mode = :rank_adaptive` / `:rank_fast` (one
+  factorisation for all candidates, the strongest pivoted rows across sectors), `:fixed`'s
+  `fixed_rank`, and the `:adaptive` controller's ranked work-ceiling trim. That trim is renamed
+  `cap_selection = :ranked` (was `:svd`); `cap_selection = :svd` is refused. The SVD is
+  `rank_selection = :svd`. `cbe_bug_coupled_step` (`:rank_adaptive`) changes with it.
 - `DDQRExpansion(krylov_mode = :auto)` (was `:arnoldi`): the local K/L and frontier Krylov
   enrichment uses adaptive Lanczos on a Hermitian step and Arnoldi with `hermitian = false`
   (`resolve_krylov_recurrence`).

@@ -3,14 +3,19 @@
 #   - `_tail_ranks`, the cross-sector tail rule, on plain pivoted-QR row weights;
 #   - on a plain matrix, the row-weight tail of a column-pivoted QR is the exact residual of its
 #     kept columns, and on a well-separated spectrum it keeps the SVD's rank;
+#   - the ranked candidates of every rank (`_ranked_bases`) on a symmetric sketch: exactly that
+#     many orthonormal directions outside the frame, the residual falling with the rank and never
+#     below the SVD's;
 #   - the step: the XX chain against the dense exp(-i t H) reference (U(1) and no symmetry), the
-#     default no less accurate than the SVD bisection (`:svd`), and the free-fermion
-#     magnetisation; an unknown selection is refused.
+#     default no less accurate than the SVD (`:svd`) in every ranked mode (`:rank_tail`,
+#     `:rank_adaptive`, `:fixed`, `:adaptive` with `cap_selection = :ranked`), and the
+#     free-fermion magnetisation; an unknown selection, and the retired `cap_selection = :svd`,
+#     are refused.
 # Seconds.
 
 using Test, LinearAlgebra, Random
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB
-import BondUpdateGalerkin.BUG: _tail_ranks, _resolve_rank_selection
+import BondUpdateGalerkin.BUG: _tail_ranks, _resolve_rank_selection, _ranked_bases, _randomize_like
 
 include(joinpath(@__DIR__, "..", "..", "common", "dense_reference.jl"))
 include(joinpath(@__DIR__, "..", "..", "common", "free_fermion.jl"))
@@ -77,10 +82,51 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
         @test _tail_ranks([weights], [1], [8], 1e-2, 8) == [svd_rank]
     end
 
+    # The candidates of every rank from one factorisation, against the SVD's of the same sketch: a
+    # Gaussian sketch in the frame's layout with its frame part projected out, at the bond whose
+    # fused space leaves the most room outside the frame.
+    @testset "_ranked_bases, symmetry $symmetry" for symmetry in (:U1, :none)
+        set_symmetry!(symmetry)
+        clear_fusion_cache!()
+        state = neel_state(6)
+        for _ = 1:2
+            cbe_bug_step!(
+                state,
+                xxz_mpo(6; J = 1.0, delta = 0.0),
+                ComplexF64(-0.1im);
+                work_ceiling_rule = :maxdim,
+            )
+        end
+        frames = [(canonical!(state, bond); bond_frame(state, bond).U0) for bond = 1:5]
+        room(candidate) = leg_dim(candidate, 1) * leg_dim(candidate, 2) - leg_dim(candidate, 3)
+        frame = frames[argmax(map(room, frames))]
+        fused = fusion_basis(frame, 1, 2; tag = "cbeG")
+        projected = TLArray(perp_component(frame, _randomize_like(fused, MersenneTwister(3))))
+        available = room(frame)
+        @test available >= 3
+        rrqr_bases = _ranked_bases(frame, projected, :left, :rrqr, KernelCounters())
+        svd_bases = _ranked_bases(frame, projected, :left, :svd, KernelCounters())
+        residual(basis) = norm(perp_component(basis, projected))
+        @test rrqr_bases(0) === nothing
+        previous = norm(projected)
+        for rank = 1:available
+            basis = rrqr_bases(rank)
+            @test leg_dim(basis, 3) == rank
+            @test norm(basis)^2 ≈ rank                                  # orthonormal columns
+            @test norm(perp_component(frame, basis))^2 ≈ rank           # outside the frame
+            current = residual(basis)
+            @test current <= previous * (1 + 1e-10)
+            @test current >= residual(svd_bases(rank)) * (1 - 1e-8)    # the SVD is optimal
+            previous = current
+        end
+        @test previous <= 1e-10 * norm(projected)                   # the full rank leaves nothing
+    end
+
     # The XX chain from the Neel state against the dense exp(-i t H); every stage of the step works.
     # `:maxdim`: the default per-bond ceiling starves a bulk quench from a product state (README,
     # "Defaults"), and both selections then stop at the same capped 6.1e-3 (suite 17959752).
-    function dense_error(symmetry, rank_selection)
+    # Returns the relative error and whether a step reported its work ceiling binding.
+    function dense_error(symmetry, expansion; work_ceiling_rule = :maxdim)
         set_symmetry!(symmetry)
         clear_fusion_cache!()
         chain_length, step_count, time_step = 8, 5, 0.1
@@ -93,28 +139,55 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
                 time_step *
                 Matrix(dense_heisenberg(chain_length; J = 1.0, delta = 0.0)),
             ) * dense_state(state)
+        ceiling_bound = false
         for _ = 1:step_count
-            cbe_bug_step!(
+            result = cbe_bug_step!(
                 state,
                 hamiltonian,
                 ComplexF64(-im * time_step);
                 order = 2,
                 tol_basis = 1e-6,
                 tol_trunc = 1e-10,
-                work_ceiling_rule = :maxdim,
+                work_ceiling_rule = work_ceiling_rule,
                 rng = MersenneTwister(7),
-                expansion = DDQRExpansion(rank_selection = rank_selection),
+                expansion = expansion,
             )
+            ceiling_bound |= result.ledger.workcap_reached
         end
-        return norm(dense_state(state) - exact) / norm(exact)
+        return (norm(dense_state(state) - exact) / norm(exact), ceiling_bound)
     end
 
     @testset "dense XX reference, symmetry $symmetry" for symmetry in (:U1, :none)
-        error_svd = dense_error(symmetry, :svd)
-        error_default = dense_error(symmetry, :auto)    # the rank-revealing QR
+        error_svd, _ = dense_error(symmetry, DDQRExpansion(rank_selection = :svd))
+        error_default, _ = dense_error(symmetry, DDQRExpansion())    # the rank-revealing QR
         @test error_svd < 5e-4
         @test error_default < 5e-4
         @test error_default <= 1.25 * error_svd
+    end
+
+    # The other ranked modes, default (the rank-revealing QR) against `rank_selection = :svd`; the
+    # absolute bound only says the step works. `:adaptive` with `cap_selection = :ranked` runs on
+    # the default per-bond ceiling, which binds on this quench (the ledger reports a binding work
+    # ceiling, which the Krylov enrichment can also set).
+    ranked_modes = [
+        ("rank_adaptive", (mode = :rank_adaptive,), :maxdim),
+        ("fixed", (mode = :fixed, fixed_width = 8, fixed_rank = 4), :maxdim),
+        ("adaptive_ranked_cap", (mode = :adaptive, cap_selection = :ranked), :bond),
+    ]
+    @testset "dense XX reference, $name, symmetry $symmetry" for (name, options, ceiling) in
+                                                                  ranked_modes,
+        symmetry in (:U1, :none)
+
+        error_svd, _ = dense_error(
+            symmetry,
+            DDQRExpansion(; options..., rank_selection = :svd);
+            work_ceiling_rule = ceiling,
+        )
+        error_default, ceiling_bound =
+            dense_error(symmetry, DDQRExpansion(; options...); work_ceiling_rule = ceiling)
+        @test error_default < 5e-2
+        @test error_default <= 1.25 * error_svd
+        ceiling === :bond && @test ceiling_bound
     end
 
     @testset "free-fermion magnetisation, Neel L = 12" begin
@@ -147,12 +220,16 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
     @testset "an unknown selection is refused" begin
         set_symmetry!(:U1)
         clear_fusion_cache!()
-        state = neel_state(4)
-        @test_throws ArgumentError cbe_bug_step!(
-            state,
-            xxz_mpo(4; J = 1.0, delta = 0.0),
-            ComplexF64(-0.1im);
-            expansion = DDQRExpansion(rank_selection = :lu),
+        for expansion in (
+            DDQRExpansion(rank_selection = :lu),
+            DDQRExpansion(mode = :adaptive, cap_selection = :svd),   # renamed :ranked
         )
+            @test_throws ArgumentError cbe_bug_step!(
+                neel_state(4),
+                xxz_mpo(4; J = 1.0, delta = 0.0),
+                ComplexF64(-0.1im);
+                expansion = expansion,
+            )
+        end
     end
 end

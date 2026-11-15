@@ -67,7 +67,7 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
     # Every column of the scaled leg is the original column times one real weight (getsub takes a
     # column across all blocks of its sector), and the weights differ between columns.
     @testset "mixed sketch: Gaussian column weights, symmetry $symmetry" for symmetry in
-                                                                            (:U1, :none)
+                                                                             (:U1, :none)
         set_symmetry!(symmetry)
         clear_fusion_cache!()
         # A bond with several sectors and columns: two steps from the Neel state (`:maxdim`: the
