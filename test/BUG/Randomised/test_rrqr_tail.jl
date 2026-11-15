@@ -107,6 +107,9 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
         rrqr_bases = _ranked_bases(frame, projected, :left, :rrqr, KernelCounters())
         svd_bases = _ranked_bases(frame, projected, :left, :svd, KernelCounters())
         residual(basis) = norm(perp_component(basis, projected))
+        # Residuals at the full rank are roundoff for both selections (suite 18003486: 1.9e-15
+        # against 2.1e-15), where the SVD's optimality says nothing.
+        roundoff = 1e-12 * norm(projected)
         @test rrqr_bases(0) === nothing
         previous = norm(projected)
         for rank = 1:available
@@ -115,8 +118,9 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
             @test norm(basis)^2 ≈ rank                                  # orthonormal columns
             @test norm(perp_component(frame, basis))^2 ≈ rank           # outside the frame
             current = residual(basis)
-            @test current <= previous * (1 + 1e-10)
-            @test current >= residual(svd_bases(rank)) * (1 - 1e-8)    # the SVD is optimal
+            @test current <= previous * (1 + 1e-10) + roundoff
+            # the SVD is optimal
+            @test current >= residual(svd_bases(rank)) * (1 - 1e-8) - roundoff
             previous = current
         end
         @test previous <= 1e-10 * norm(projected)                   # the full rank leaves nothing
@@ -175,7 +179,7 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
         ("adaptive_ranked_cap", (mode = :adaptive, cap_selection = :ranked), :bond),
     ]
     @testset "dense XX reference, $name, symmetry $symmetry" for (name, options, ceiling) in
-                                                                  ranked_modes,
+                                                                 ranked_modes,
         symmetry in (:U1, :none)
 
         error_svd, _ = dense_error(

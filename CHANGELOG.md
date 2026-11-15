@@ -53,6 +53,11 @@ minor version may change the public API.
 - The in-chain CBE (`DDQRExpansion(krylov_cbe = true)`, per direction or batched) now combines
   with the ranked Krylov rule (`krylov_rank_tol > 0`; was refused): the CBE grows the frame inside
   the chain, and after it the ranked Krylov directions are selected outside that grown frame.
+- `DDQRExpansion(krylov_cbe = true, krylov_cbe_forward = true)`: the CBE inside the Krylov chain
+  fed forward. Each in-chain CBE also grows the chain's opposite isometry by its partner, and the
+  next Krylov step runs in that grown space (its vectors embedded, its operator rebuilt; Arnoldi),
+  so randomised QR and Krylov steps alternate, each on the other's output. Implies the state
+  CBE's partner. Off by default.
 
 ### Changed (numerical behaviour; methods and fixes from BUG-Julia's dissipative and QTT plans)
 

@@ -5,8 +5,10 @@
 #   - dense XX chain (U(1) and no symmetry) against exp(-i t H), Krylov depth 4: the standard chain
 #     on V0 keeps an order-1 error floor; the chain on [V0, V_aug] (`krylov_partner`), the
 #     per-direction CBE of its directions (`krylov_cbe`) and the batched one (`krylov_cbe_batch`,
-#     stacked and mixed sketch) reach the order-2 accuracy at order 1, the per-direction and the
-#     mixed batched CBE also under the ranked Krylov rule (`krylov_rank_tol`);
+#     stacked and mixed sketch) and the per-direction CBE fed forward into the chain
+#     (`krylov_cbe_forward`) reach the order-2 accuracy at order 1, the per-direction (plain and
+#     fed forward) and the mixed batched CBE also under the ranked Krylov rule (`krylov_rank_tol`);
+#     feeding forward without the per-direction CBE is refused;
 #   - driven-dissipative XX MPDO (test_liouville.jl OS-U3), order 2: the in-chain CBEs keep the
 #     trace to 1e-5 (the standard chain 9.7e-5, depth scan kscan3 17937902).
 # Seconds.
@@ -17,19 +19,22 @@ import BondUpdateGalerkin.BUG:
     expands_krylov_directions,
     batches_krylov_directions,
     partners_opposite_frame,
+    forwards_krylov_directions,
     _randomize_like,
     _gaussian_columns
 
 include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "common", "liouville_fixtures.jl"))
 
-# (krylov_cbe, krylov_cbe_batch, krylov_partner, krylov_cbe_sketch) of each arm
+# (krylov_cbe, krylov_cbe_batch, krylov_partner, krylov_cbe_sketch, krylov_cbe_forward) of each arm;
+# `:forward` asks for no partner: feeding the chain forward implies it.
 const KRYLOV_CBE_ARMS = Dict(
-    :standard => (false, false, false, :stacked),
-    :partner => (false, false, true, :stacked),
-    :per_direction => (true, false, true, :stacked),
-    :batched => (true, true, true, :stacked),
-    :mixed => (true, true, true, :mixed),
+    :standard => (false, false, false, :stacked, false),
+    :partner => (false, false, true, :stacked, false),
+    :per_direction => (true, false, true, :stacked, false),
+    :batched => (true, true, true, :stacked, false),
+    :mixed => (true, true, true, :mixed, false),
+    :forward => (true, false, false, :stacked, true),
 )
 
 krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
@@ -37,6 +42,7 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
     krylov_cbe_batch = KRYLOV_CBE_ARMS[arm][2],
     krylov_partner = KRYLOV_CBE_ARMS[arm][3],
     krylov_cbe_sketch = KRYLOV_CBE_ARMS[arm][4],
+    krylov_cbe_forward = KRYLOV_CBE_ARMS[arm][5],
     krylov_fixed_depth = depth,
 )
 
@@ -50,19 +56,27 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
         @test !expands_krylov_directions(default_policy)
         @test !batches_krylov_directions(default_policy)
         @test !partners_opposite_frame(default_policy)
+        @test !default_policy.krylov_cbe_forward
+        @test !forwards_krylov_directions(default_policy)
         @test batches_krylov_directions(krylov_cbe_policy(:batched))
         @test batches_krylov_directions(krylov_cbe_policy(:mixed))
+        # feeding forward starts from the state CBE's output on both sides
+        @test forwards_krylov_directions(krylov_cbe_policy(:forward))
+        @test partners_opposite_frame(krylov_cbe_policy(:forward))
         set_symmetry!(:U1)
-        @test_throws ArgumentError cbe_bug_step!(
-            neel_state(4),
-            xxz_mpo(4; J = 1.0, delta = 0.0),
-            ComplexF64(-0.1im);
-            expansion = DDQRExpansion(
-                krylov_cbe = true,
-                krylov_cbe_batch = true,
-                krylov_cbe_sketch = :lu,
-            ),
+        # an unknown sketch; feeding forward without the per-direction CBE, or with the batched one
+        for expansion in (
+            DDQRExpansion(krylov_cbe = true, krylov_cbe_batch = true, krylov_cbe_sketch = :lu),
+            DDQRExpansion(krylov_cbe_forward = true),
+            DDQRExpansion(krylov_cbe = true, krylov_cbe_batch = true, krylov_cbe_forward = true),
         )
+            @test_throws ArgumentError cbe_bug_step!(
+                neel_state(4),
+                xxz_mpo(4; J = 1.0, delta = 0.0),
+                ComplexF64(-0.1im);
+                expansion = expansion,
+            )
+        end
     end
 
     # Every column of the scaled leg is the original column times one real weight (getsub takes a
@@ -139,16 +153,42 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
         @test reference < 5e-4
         # the order-1 floor of the chain on V0 (depth scan: 6.1e-3 at L = 8, :none)
         @test dense_error(symmetry, :standard, 1) > 1e-3
-        for arm in (:partner, :per_direction, :batched, :mixed)
+        for arm in (:partner, :per_direction, :batched, :mixed, :forward)
             arm_error = dense_error(symmetry, arm, 1)
             @test arm_error < 2 * reference
         end
         # The ranked Krylov rule (`krylov_rank_tol` at tol_basis) with the CBE inside the chain
-        # (per direction) and after it (batched, mixed sketch): the ranked directions are taken
-        # outside the frame the CBE grew.
-        for arm in (:per_direction, :mixed)
+        # (per direction, also fed forward) and after it (batched, mixed sketch): the ranked
+        # directions are taken outside the frame the CBE grew.
+        for arm in (:per_direction, :mixed, :forward)
             @test dense_error(symmetry, arm, 1; krylov_rank_tol = 1e-6) < 2 * reference
         end
+    end
+
+    # Fed forward, every in-chain CBE also streams its partner (charged to the probes), so the same
+    # steps stream more probes than the frame-only per-direction CBE: the option reaches the chain.
+    @testset "feeding forward streams the in-chain partners" begin
+        set_symmetry!(:U1)
+        probe_count = Dict{Symbol,Int}()
+        for arm in (:per_direction, :forward)
+            clear_fusion_cache!()
+            state = neel_state(8)
+            probe_count[arm] = 0
+            for _ = 1:2
+                result = cbe_bug_step!(
+                    state,
+                    xxz_mpo(8; J = 1.0, delta = 0.0),
+                    ComplexF64(-0.1im);
+                    order = 1,
+                    tol_basis = 1e-6,
+                    work_ceiling_rule = :maxdim,
+                    rng = MersenneTwister(7),
+                    expansion = krylov_cbe_policy(arm),
+                )
+                probe_count[arm] += result.ledger.n_probes
+            end
+        end
+        @test probe_count[:forward] > probe_count[:per_direction]
     end
 
     @testset "driven-dissipative XX MPDO, order 2" begin

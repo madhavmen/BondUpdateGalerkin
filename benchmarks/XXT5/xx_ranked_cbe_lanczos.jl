@@ -4,11 +4,13 @@
 # adaptive local Lanczos chain:
 #   - `lanczos`: the chain's directions appended in chain order (reference, order 2 only);
 #   - `ranked_lanczos`: the ranked Krylov rule (`krylov_rank_tol = tol_basis`);
-#   - `cbe_lanczos`: the chain starts from the RSVD step's output frame and, inside the loop, runs
-#     the same RSVD CBE on every direction whose weight is still above the Krylov allowance
-#     (`krylov_cbe = true`, per direction);
-#   - `ranked_cbe_lanczos`: both; the ranked directions are taken outside the frame the in-loop
-#     CBE grew.
+#   - `cbe_lanczos`: randomised QR and Krylov steps alternate, each on the other's output
+#     (`krylov_cbe = true, krylov_cbe_forward = true`): the state's RSVD step (with its partner)
+#     gives the space of the first Krylov step; while a Krylov direction's weight is above the
+#     Krylov allowance, the same RSVD step runs on it, and the next Krylov step is taken in the
+#     space it grew (Arnoldi with full reorthogonalisation, since the operator changes);
+#   - `ranked_cbe_lanczos`: that, with the ranked Krylov rule's weighted tolerance; the ranked
+#     directions are taken outside the frame the in-chain RSVD steps grew.
 # The ranked and CBE arms run at order 1 and 2. TDVP2 runs at dt, dt/2 and dt/4 with the BUG's
 # per-cut allowance (`weight_tol = tol_trunc`), so its error can be matched by a smaller step.
 #
@@ -45,8 +47,14 @@ const BUG_ARMS = [
     ("ranked_cbe_lanczos", 2, true, true),
 ]
 
-arm_expansion(in_chain_cbe) =
-    DDQRExpansion(mode = :rank_adaptive, krylov_mode = :lanczos, krylov_cbe = in_chain_cbe)
+# The CBE arms feed each in-chain RSVD step forward; the chain then runs as Arnoldi (the
+# operator changes with the space), so `krylov_mode = :lanczos` holds for the other arms only.
+arm_expansion(in_chain_cbe) = DDQRExpansion(
+    mode = :rank_adaptive,
+    krylov_mode = :lanczos,
+    krylov_cbe = in_chain_cbe,
+    krylov_cbe_forward = in_chain_cbe,
+)
 
 "The case: start state, sites starting up (= occupied), length, final time, work ceiling."
 function case_settings(case)
@@ -84,8 +92,16 @@ function run_graded(step!, psi, step_count, time_step, exact_at)
     return wall, worst_error
 end
 
-function bug_run(settings, chain_length, step_count, basis_tol, order, ranked, in_chain_cbe,
-    exact_at)
+function bug_run(
+    settings,
+    chain_length,
+    step_count,
+    basis_tol,
+    order,
+    ranked,
+    in_chain_cbe,
+    exact_at,
+)
     psi = settings.start(chain_length)
     hamiltonian = xxz_mpo(chain_length; J = 1.0, delta = 0.0)
     rng = MersenneTwister(7)
@@ -153,22 +169,54 @@ function scan(case)
     step_count = round(Int, settings.final_time / TIME_STEP)
     for basis_tol in BASIS_TOLS
         for (name, order, ranked, in_chain_cbe) in BUG_ARMS, repeat = 1:REPEATS
-            run = bug_run(settings, chain_length, step_count, basis_tol, order, ranked,
-                in_chain_cbe, exact_at)
+            run = bug_run(
+                settings,
+                chain_length,
+                step_count,
+                basis_tol,
+                order,
+                ranked,
+                in_chain_cbe,
+                exact_at,
+            )
             @printf(
                 "RCBE case=%s arm=%s order=%d tol=%.0e dt=%.4f repeat=%d error=%.4e wall=%.3f t_cbe=%.3f t_kry=%.3f max_bond=%d steps=%d selected=%d unmet=%d\n",
-                case, name, order, basis_tol, TIME_STEP, repeat, run.error, run.wall,
-                run.t_cbe, run.t_kry, run.max_bond, run.steps, run.selected, run.unmet,
+                case,
+                name,
+                order,
+                basis_tol,
+                TIME_STEP,
+                repeat,
+                run.error,
+                run.wall,
+                run.t_cbe,
+                run.t_kry,
+                run.max_bond,
+                run.steps,
+                run.selected,
+                run.unmet,
             )
             flush(stdout)
         end
         for subdivision in TDVP2_SUBDIVISIONS, repeat = 1:REPEATS
             time_step = TIME_STEP / subdivision
-            run = tdvp2_run(settings, chain_length, step_count * subdivision, basis_tol,
-                time_step, exact_at)
+            run = tdvp2_run(
+                settings,
+                chain_length,
+                step_count * subdivision,
+                basis_tol,
+                time_step,
+                exact_at,
+            )
             @printf(
                 "RCBE case=%s arm=tdvp2 order=2 tol=%.0e dt=%.4f repeat=%d error=%.4e wall=%.3f t_cbe=0 t_kry=0 max_bond=%d steps=0 selected=0 unmet=0\n",
-                case, basis_tol, time_step, repeat, run.error, run.wall, run.max_bond,
+                case,
+                basis_tol,
+                time_step,
+                repeat,
+                run.error,
+                run.wall,
+                run.max_bond,
             )
             flush(stdout)
         end

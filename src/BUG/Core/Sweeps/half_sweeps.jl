@@ -112,7 +112,7 @@ end
 
 """
     _krylov_direction_expander(acc, cx, opposite, bond, lch, rch, side, ledger, rng)
-        -> (callback or nothing, finish)
+        -> (callback or nothing, finish, rebase or nothing)
 
 The `expand_direction` callback of `_krylov_enrich` (`nothing` unless the step's strategy
 `expands_krylov_directions`), and `finish(frame)`, applied to the chain's frame after the chain.
@@ -124,7 +124,9 @@ the strategy `batches_krylov_directions`, the callback only collects the directi
 grows the frame from all of them at once ([`expand_frame_directions`](@ref)). `opposite` and the
 environments `lch`, `rch` are the state CBE's own, so the probe space and the operator are the
 ones the state was expanded with; only the frame grows. The cost is charged to `acc.tcbe`, and the
-probes and selections to the bond's `ledger`.
+probes and selections to the bond's `ledger`. When the strategy `forwards_krylov_directions`, the
+callback's CBE also grows `opposite` by its partner and `rebase` (for `_krylov_enrich`) moves the
+chain into the grown space ([`_forward_rebase`](@ref)); otherwise `rebase` is `nothing`.
 """
 function _krylov_direction_expander(
     acc::_HalfAcc,
@@ -137,7 +139,7 @@ function _krylov_direction_expander(
     ledger,
     rng,
 )
-    expands_krylov_directions(cx.expansion) || return (nothing, identity)
+    expands_krylov_directions(cx.expansion) || return (nothing, identity, nothing)
     if batches_krylov_directions(cx.expansion)
         collected = Any[]
         collect_direction = (frame_so_far, lifted) -> (push!(collected, lifted); (frame_so_far, 0))
@@ -165,17 +167,26 @@ function _krylov_direction_expander(
                 acc.tcbe += (time_ns() - start_time) / 1e9
                 return grown
             end
-        return (collect_direction, finish)
+        return (collect_direction, finish, nothing)
     end
-    return (_direction_expander(acc, cx, opposite, bond, lch, rch, side, ledger, rng), identity)
+    forward = forwards_krylov_directions(cx.expansion)
+    # The chain's opposite isometry: fixed, or grown by each CBE's partner when fed forward.
+    current = Ref{Any}(opposite)
+    grown = Ref{Any}(nothing)
+    expand =
+        _direction_expander(acc, cx, current, grown, forward, bond, lch, rch, side, ledger, rng)
+    forward || return (expand, identity, nothing)
+    return (expand, identity, () -> _forward_rebase(acc, cx, current, grown, bond, lch, rch, side))
 end
 
-# The per-direction callback of `_krylov_direction_expander`: one strategy CBE per direction.
-function _direction_expander(acc, cx, opposite, bond, lch, rch, side, ledger, rng)
+# The per-direction callback of `_krylov_direction_expander`: one strategy CBE per direction, on
+# the opposite isometry `current[]`; fed forward, the partner it grows is left in `grown[]`.
+function _direction_expander(acc, cx, current, grown, forward, bond, lch, rch, side, ledger, rng)
+    partner = forward ? (opposite_partner = true,) : NamedTuple()
     return function (frame_so_far, lifted)
         start_time = time_ns()
         # The direction's two-site block, with the frame grown so far prescribed on its own side.
-        pair = _frame_between(frame_so_far, lifted, opposite, side)
+        pair = _frame_between(frame_so_far, lifted, current[], side)
         ex = expand_frame(
             cx.expansion,
             pair,
@@ -185,6 +196,7 @@ function _direction_expander(acc, cx, opposite, bond, lch, rch, side, ledger, rn
             rch,
             side;
             cx.exkw...,
+            partner...,
             workcap = _cap_at(cx.wcap, bond),
             ledger = ledger,
             rng = rng,
@@ -192,8 +204,44 @@ function _direction_expander(acc, cx, opposite, bond, lch, rch, side, ledger, rn
             version = bond,
         )
         acc.tcbe += (time_ns() - start_time) / 1e9
+        opposite, opposite_leg = side === :left ? (ex.V_ex, 1) : (ex.U_ex, 3)
+        forward &&
+            leg_dim(opposite, opposite_leg) > leg_dim(current[], opposite_leg) &&
+            (grown[] = opposite)
         return side === :left ? (ex.U_ex, ex.n_new_l) : (ex.V_ex, ex.n_new_r)
     end
+end
+
+"""
+    _forward_rebase(acc, cx, current, grown, bond, lch, rch, side) -> nothing or (embed, apply)
+
+The chain's move into the opposite isometry `grown[]` that the last in-chain CBE built (`nothing`
+when none grew). `grown[] = [current[], partner]` on its bond leg, so `embed` (the overlap of the
+two isometries) puts a Krylov vector on the old bond leg into the new one exactly and isometrically;
+`apply` is the one-site operator on the bond's own site with the outer environment (`rch` on the
+left, `lch` on the right) pushed through `grown[]`, as the half-sweep builds the chain's first one.
+"""
+function _forward_rebase(acc, cx, current, grown, bond, lch, rch, side)
+    grown[] === nothing && return nothing
+    start_time = time_ns()
+    old, new = current[], grown[]
+    current[], grown[] = new, nothing
+    if side === :left
+        # vectors (link_l, site_l, bond_v) carry the bond leg of V'; V_old V_new' maps it.
+        overlap = TLArray(contract(old, (2, 3), new', (2, 3)))
+        embed = vector -> TLArray(contract(vector, (3,), overlap, (1,)))
+        environment = push_right_channels(rch, cx.mpo, new, bond + 1)
+        generator = one_site_h(cx.mpo, bond, lch, environment)
+    else
+        # vectors (bond_u, site_r, link_r) carry the bond leg of U'; U_new' U_old maps it.
+        overlap = TLArray(contract(new', (1, 2), old, (1, 2)))
+        embed = vector -> TLArray(contract(overlap, (2,), vector, (1,)))
+        environment = push_left_channels(lch, cx.mpo, new, bond)
+        generator = one_site_h(cx.mpo, bond + 1, environment, rch)
+    end
+    operator = OneSiteOp(shift_h(generator, cx.eshift), bond, acc.kc)
+    acc.tcbe += (time_ns() - start_time) / 1e9
+    return (embed = embed, apply = vector -> (acc.nmv += 1; apply_one_site(operator, vector)))
 end
 
 # Peak is tracked per half-sweep and summed, not scanned across the frame arrays: scanning reads
@@ -353,7 +401,7 @@ function _half_left!(
         rch1 = push_right_channels(right_channels(rstack, bond + 2), mpo, ex.V_ex, bond + 1)
         site_operator =
             OneSiteOp(shift_h(one_site_h(mpo, bond, lch, rch1), cx.eshift), bond, acc.kc)
-        expand_direction, finish_directions = _krylov_direction_expander(
+        expand_direction, finish_directions, rebase = _krylov_direction_expander(
             acc,
             cx,
             ex.V_ex,
@@ -375,6 +423,7 @@ function _half_left!(
             workcap = _cap_at(cx.wcap, bond),
             krylov_controls(cx.expansion)...,
             expand_direction = expand_direction,
+            rebase = rebase,
         )
         # the per-direction CBE inside the chain is charged to tcbe, not twice
         acc.tkry += (time_ns() - tk0) / 1e9 - (acc.tcbe - tcbe0)
@@ -471,7 +520,7 @@ function _half_right!(
         lch1 = push_left_channels(left_channels(lstack, bond), mpo, ex.U_ex, bond)
         site_operator =
             OneSiteOp(shift_h(one_site_h(mpo, bond + 1, lch1, rch), cx.eshift), bond, acc.kc)
-        expand_direction, finish_directions = _krylov_direction_expander(
+        expand_direction, finish_directions, rebase = _krylov_direction_expander(
             acc,
             cx,
             ex.U_ex,
@@ -493,6 +542,7 @@ function _half_right!(
             workcap = _cap_at(cx.wcap, bond),
             krylov_controls(cx.expansion)...,
             expand_direction = expand_direction,
+            rebase = rebase,
         )
         # the per-direction CBE inside the chain is charged to tcbe, not twice
         acc.tkry += (time_ns() - tk0) / 1e9 - (acc.tcbe - tcbe0)

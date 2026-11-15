@@ -15,7 +15,7 @@ _kconc(vector::Vector{<:Number}) = vector
 
 """
     _krylov_basis(seed, applyH, tau, allowance, score; maxdepth, amp, state_seed, recurrence,
-                  fixed_depth) -> (basis, weights, n_h1, closed, capped)
+                  fixed_depth, rebase) -> (basis, weights, n_h1, closed, capped)
 
 The local Krylov recurrence of the frame steps from `seed / ||seed||`: Lanczos
 ([`_lanczos_chain`](@ref)) or Arnoldi ([`_arnoldi_chain`](@ref)), by `recurrence`. Both weigh each
@@ -23,6 +23,8 @@ new direction by its residual integral over the step and offer it to `score(dire
 first) -> fits` (`first` = Test C's direction); `false` stops the search as capped. `basis[1]` is
 the solve's input `seed / ||seed||`, the last vector the active frontier. `fixed_depth = 0` stops
 once a direction's weight is within `allowance` (the adaptive stop); `> 0` runs that many steps.
+A `rebase` (the chain's space grows while it runs) always runs Arnoldi: the three-term recurrence
+holds only for one fixed operator.
 """
 function _krylov_basis(
     seed,
@@ -35,6 +37,7 @@ function _krylov_basis(
     state_seed::Bool = true,
     recurrence::Symbol = :arnoldi,
     fixed_depth::Int = 0,
+    rebase = nothing,
 )
     recurrence in KRYLOV_RECURRENCES ||
         throw(ArgumentError("unknown local Krylov recurrence: $recurrence"))
@@ -45,6 +48,18 @@ function _krylov_basis(
     # `tau = 0` asks the unit-time closure question, as `basis_allocation` does.
     teff = iszero(tau) ? one(tau) : tau
     unit_seed = _kconc((1.0 / seed_norm) * seed)
+    rebase === nothing || return _arnoldi_chain(
+        unit_seed,
+        applyH,
+        teff,
+        allowance,
+        score;
+        maxdepth = maxdepth,
+        amp = amp,
+        state_seed = state_seed,
+        fixed_depth = fixed_depth,
+        rebase = rebase,
+    )
     chain = recurrence === :lanczos ? _lanczos_chain : _arnoldi_chain
     return chain(
         unit_seed,

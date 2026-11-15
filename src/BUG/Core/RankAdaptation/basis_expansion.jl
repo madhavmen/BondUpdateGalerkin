@@ -75,6 +75,17 @@ strategy says so.
 partners_opposite_frame(::BasisExpansion) = false
 
 """
+    forwards_krylov_directions(strategy) -> Bool
+
+With the per-direction [`expands_krylov_directions`](@ref): whether each CBE inside the local
+Krylov chain also grows the chain's opposite isometry by its partner, so the next Krylov step is
+taken in the space the last CBE found (the chain's vectors embedded in it, its operator rebuilt
+there; Arnoldi). The state CBE then partners too ([`partners_opposite_frame`](@ref)), so the first
+Krylov step already uses its output.
+"""
+forwards_krylov_directions(::BasisExpansion) = false
+
+"""
     expand_frame(strategy, frame, mpo, bond, lch, rch, side; kwargs...) -> CBEExpansion
 
 `side`'s frame of the bond frame `frame` at bond `bond` (environments `lch`, `rch`) grown by the

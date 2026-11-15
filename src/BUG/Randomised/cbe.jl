@@ -316,6 +316,12 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # chain runs on `[V0, V_aug]` (left) / `[U0, U_aug]` (right) rather than on `V0` / `U0`. One
     # extra streamed two-site application per bond side, as wide as the selection.
     krylov_partner::Bool = false
+    # With the per-direction krylov_cbe: feed each in-chain CBE forward
+    # (`forwards_krylov_directions`). It also grows the chain's opposite isometry by its partner and
+    # the next Krylov step runs in that grown space (Arnoldi, whatever krylov_mode says), so the
+    # chain alternates randomised QR and Krylov steps, each on the other's output. Implies the
+    # state CBE's partner.
+    krylov_cbe_forward::Bool = false
 end
 
 # An unresolved `:auto` (a strategy used outside `cbe_bug_step!`) runs Arnoldi, valid for any
@@ -329,7 +335,10 @@ expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
 
 batches_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe_batch
 
-partners_opposite_frame(policy::DDQRExpansion) = policy.krylov_partner
+# Feeding the chain forward starts from the state CBE's output on both sides.
+partners_opposite_frame(policy::DDQRExpansion) = policy.krylov_partner || policy.krylov_cbe_forward
+
+forwards_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe_forward
 
 function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     policy.krylov_mode in (:auto, KRYLOV_RECURRENCES...) || throw(
@@ -341,6 +350,15 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     )
     _check_krylov_cbe_sketch(policy.krylov_cbe_sketch)
     _check_cap_selection(policy.cap_selection)
+    # The batched CBE runs after the chain, so it has nothing to feed forward.
+    policy.krylov_cbe_forward &&
+        (!policy.krylov_cbe || policy.krylov_cbe_batch) &&
+        throw(
+            ArgumentError(
+                "krylov_cbe_forward needs the per-direction CBE " *
+                "(krylov_cbe = true, krylov_cbe_batch = false)",
+            ),
+        )
     (policy.rank_selection === :rrqr || (policy.krylov_cbe && policy.krylov_cbe_batch)) &&
         symmetry_mode() === :SU2 &&
         throw(
