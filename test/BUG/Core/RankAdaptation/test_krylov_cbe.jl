@@ -8,7 +8,7 @@
 #     stacked and mixed sketch) and the per-direction CBE fed forward into the chain
 #     (`krylov_cbe_forward`) reach the order-2 accuracy at order 1, the per-direction (plain and
 #     fed forward) and the mixed batched CBE also under the ranked Krylov rule (`krylov_rank_tol`);
-#     feeding forward without the per-direction CBE is refused;
+#     feeding forward without the per-direction CBE is refused, and with it the chains move into the grown space (`n_rebase`);
 #   - driven-dissipative XX MPDO (test_liouville.jl OS-U3), order 2: the in-chain CBEs keep the
 #     trace to 1e-5 (the standard chain 9.7e-5, depth scan kscan3 17937902).
 # Seconds.
@@ -165,15 +165,18 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
         end
     end
 
-    # Fed forward, every in-chain CBE also streams its partner (charged to the probes), so the same
-    # steps stream more probes than the frame-only per-direction CBE: the option reaches the chain.
-    @testset "feeding forward streams the in-chain partners" begin
+    # Fed forward, the chains move into the space their CBEs grew (`ledger.n_rebase`); the frame-only
+    # per-direction CBE never does. Neither a probe count nor the state can show it here: the partner
+    # reuses the probe through the adjoint stream (suite 18004093: 61 fed-forward against 63
+    # frame-only probes), and at L = 8 the frames fill the local space, so both states are the same
+    # Galerkin solution (suite 18005870: 1.9e-15 apart).
+    @testset "feeding forward moves the chain" begin
         set_symmetry!(:U1)
-        probe_count = Dict{Symbol,Int}()
+        rebase_count = Dict{Symbol,Int}()
         for arm in (:per_direction, :forward)
             clear_fusion_cache!()
             state = neel_state(8)
-            probe_count[arm] = 0
+            rebase_count[arm] = 0
             for _ = 1:2
                 result = cbe_bug_step!(
                     state,
@@ -185,10 +188,11 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
                     rng = MersenneTwister(7),
                     expansion = krylov_cbe_policy(arm),
                 )
-                probe_count[arm] += result.ledger.n_probes
+                rebase_count[arm] += result.ledger.n_rebase
             end
         end
-        @test probe_count[:forward] > probe_count[:per_direction]
+        @test rebase_count[:per_direction] == 0
+        @test rebase_count[:forward] > 0
     end
 
     @testset "driven-dissipative XX MPDO, order 2" begin

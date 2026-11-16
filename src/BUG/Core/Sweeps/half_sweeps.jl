@@ -176,7 +176,8 @@ function _krylov_direction_expander(
     expand =
         _direction_expander(acc, cx, current, grown, forward, bond, lch, rch, side, ledger, rng)
     forward || return (expand, identity, nothing)
-    return (expand, identity, () -> _forward_rebase(acc, cx, current, grown, bond, lch, rch, side))
+    rebase = () -> _forward_rebase(acc, cx, current, grown, bond, lch, rch, side, ledger)
+    return (expand, identity, rebase)
 end
 
 # The per-direction callback of `_krylov_direction_expander`: one strategy CBE per direction, on
@@ -213,16 +214,19 @@ function _direction_expander(acc, cx, current, grown, forward, bond, lch, rch, s
 end
 
 """
-    _forward_rebase(acc, cx, current, grown, bond, lch, rch, side) -> nothing or (embed, apply)
+    _forward_rebase(acc, cx, current, grown, bond, lch, rch, side, ledger)
+        -> nothing or (embed, apply)
 
 The chain's move into the opposite isometry `grown[]` that the last in-chain CBE built (`nothing`
 when none grew). `grown[] = [current[], partner]` on its bond leg, so `embed` (the overlap of the
 two isometries) puts a Krylov vector on the old bond leg into the new one exactly and isometrically;
 `apply` is the one-site operator on the bond's own site with the outer environment (`rch` on the
 left, `lch` on the right) pushed through `grown[]`, as the half-sweep builds the chain's first one.
+Each move is counted in `ledger.n_rebase`.
 """
-function _forward_rebase(acc, cx, current, grown, bond, lch, rch, side)
+function _forward_rebase(acc, cx, current, grown, bond, lch, rch, side, ledger)
     grown[] === nothing && return nothing
+    ledger === nothing || (ledger.n_rebase += 1)
     start_time = time_ns()
     old, new = current[], grown[]
     current[], grown[] = new, nothing

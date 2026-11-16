@@ -160,6 +160,7 @@ mutable struct AdaptiveLedger
     n_krylov::Int                # Krylov directions appended
     n_h1::Int                    # one-site H applications
     n_targeted::Int              # sectors Test B widened after a failed holdout
+    n_rebase::Int                # Krylov chains moved into a grown space (`krylov_cbe_forward`)
     # How often Test C finds CBE already captures the first one-site action, and how
     # often Test D must still grow the frame although Test C passed.
     n_c_pass::Int
@@ -239,6 +240,7 @@ AdaptiveLedger() = AdaptiveLedger(
     0.0,
     0.0,
     0.0,
+    0,
     0,
     0,
     0,
@@ -359,6 +361,7 @@ function merge_ledger!(ledger::AdaptiveLedger, other::AdaptiveLedger)
     ledger.n_krylov += other.n_krylov
     ledger.n_h1 += other.n_h1
     ledger.n_targeted += other.n_targeted
+    ledger.n_rebase += other.n_rebase
     ledger.workcap_reached |= other.workcap_reached
     ledger.tolerance_met &= other.tolerance_met
     ledger.maxdim_reached |= other.maxdim_reached

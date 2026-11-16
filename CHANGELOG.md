@@ -57,7 +57,7 @@ minor version may change the public API.
   fed forward. Each in-chain CBE also grows the chain's opposite isometry by its partner, and the
   next Krylov step runs in that grown space (its vectors embedded, its operator rebuilt; Arnoldi),
   so randomised QR and Krylov steps alternate, each on the other's output. Implies the state
-  CBE's partner. Off by default.
+  CBE's partner. Off by default. `AdaptiveLedger.n_rebase` counts the chains' moves.
 
 ### Changed (numerical behaviour; methods and fixes from BUG-Julia's dissipative and QTT plans)
 

@@ -105,7 +105,9 @@ function bug_run(
     psi = settings.start(chain_length)
     hamiltonian = xxz_mpo(chain_length; J = 1.0, delta = 0.0)
     rng = MersenneTwister(7)
-    totals = Dict{Symbol,Float64}(key => 0 for key in (:t_cbe, :t_kry, :steps, :unmet, :selected))
+    totals = Dict{Symbol,Float64}(
+        key => 0 for key in (:t_cbe, :t_kry, :steps, :unmet, :selected, :rebases)
+    )
     expansion = arm_expansion(in_chain_cbe)
     function step!(state)
         result = cbe_bug_step!(
@@ -125,6 +127,8 @@ function bug_run(
         totals[:t_kry] += result.t_kry
         totals[:steps] += result.ledger.n_h1 + result.ledger.n_h1_closure
         totals[:selected] += result.ledger.n_selected
+        # how often a fed-forward chain moved into the space its CBE grew (zero on the other arms)
+        totals[:rebases] += result.ledger.n_rebase
         totals[:unmet] += budget_status(result.ledger) === :met ? 0 : 1
     end
     wall, worst_error = run_graded(step!, psi, step_count, TIME_STEP, exact_at)
@@ -137,6 +141,7 @@ function bug_run(
         steps = round(Int, totals[:steps]),
         selected = round(Int, totals[:selected]),
         unmet = round(Int, totals[:unmet]),
+        rebases = round(Int, totals[:rebases]),
     )
 end
 
@@ -180,7 +185,7 @@ function scan(case)
                 exact_at,
             )
             @printf(
-                "RCBE case=%s arm=%s order=%d tol=%.0e dt=%.4f repeat=%d error=%.4e wall=%.3f t_cbe=%.3f t_kry=%.3f max_bond=%d steps=%d selected=%d unmet=%d\n",
+                "RCBE case=%s arm=%s order=%d tol=%.0e dt=%.4f repeat=%d error=%.4e wall=%.3f t_cbe=%.3f t_kry=%.3f max_bond=%d steps=%d selected=%d unmet=%d rebases=%d\n",
                 case,
                 name,
                 order,
@@ -195,6 +200,7 @@ function scan(case)
                 run.steps,
                 run.selected,
                 run.unmet,
+                run.rebases,
             )
             flush(stdout)
         end
@@ -209,7 +215,7 @@ function scan(case)
                 exact_at,
             )
             @printf(
-                "RCBE case=%s arm=tdvp2 order=2 tol=%.0e dt=%.4f repeat=%d error=%.4e wall=%.3f t_cbe=0 t_kry=0 max_bond=%d steps=0 selected=0 unmet=0\n",
+                "RCBE case=%s arm=tdvp2 order=2 tol=%.0e dt=%.4f repeat=%d error=%.4e wall=%.3f t_cbe=0 t_kry=0 max_bond=%d steps=0 selected=0 unmet=0 rebases=0\n",
                 case,
                 basis_tol,
                 time_step,
