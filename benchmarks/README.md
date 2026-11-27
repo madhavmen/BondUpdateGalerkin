@@ -7,6 +7,7 @@ repeats; record the machine and thread count with every result and compare only 
 | Script | Measures | Compares |
 |---|---|---|
 | `QMB/ClosedSystem/xx_bug_vs_tdvp2.jl` | error against free fermions, rank and time on the XX chain | BUG order 2 and two-site TDVP, one per-cut truncation rule |
+| `QMB/ClosedSystem/xx_higher_order_cost.jl` | per (order, dt): step time by component and by closure frontier, frame and bond widths against the exact free-fermion chi, error on the XX domain wall | BUG orders 1-4 (and TDVP2), growth-control knobs |
 | `kernels/step_scaling.jl` | median time and allocations of one step against chi | BUG order 2 and two-site TDVP at the same chi |
 | `QTTS/ordering_ranks.jl` | rank and error of a nonlinear GP run | grouped and interleaved QTT orderings |
 | `QTTS/vortex_shedding.jl` | GP vortex shedding behind a paddle: observables, vortex charges, rank, error against dense RK4 | BUG p = 2/3/4, TDVP2 (lagged, consistent), split-dissipation TDVP |
