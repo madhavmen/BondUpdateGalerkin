@@ -1,0 +1,422 @@
+# The 2D heat equation on a quantics tensor train, no symmetry: BUG at a large step (orders 1-4,
+# Arnoldi exponential roots, half-sweeps or K/L/S parallel) against two-site TDVP over a ladder of
+# steps, per diffusivity. Error growth against the exact solution, rank growth against the exact
+# field's minimal rank, and the damping observables of every run in time. The 2D, no-symmetry
+# counterpart of `heat_parity_bug_vs_tdvp2.jl`.
+#
+# Problem:  d_t u = nu (d_xx + d_yy) u on the periodic box [-1, 1)^2, 2^n points per axis
+#           (x_j = -1 + j dx, dx = 2 / 2^n), grouped QTT ordering, the three-point Laplacian per axis
+#           (`qtt_d(...; bc = :periodic)`). LINEAR, real: d_t u = H u with H = nu Delta symmetric
+#           negative semi-definite (`LinearFlow(H, 1)`).
+# Start:    a multi-scale, non-separable field: two Gaussian blobs, a ring and a fast oscillating
+#           packet (cos 40 pi x cos 24 pi y, which diffusion wipes out first).
+# Regime:   TDVP2's backward one-site substep integrates the flow BACKWARD over h/2, so components at
+#           eigenvalue lambda grow by ~exp(nu |lambda| h / 2), |lambda| up to 8 / dx^2 (2^(2n+1)):
+#           at nu = 1e-3 and h = 0.1 that is e^6.6 at n = 8 and e^26 at n = 9. BUG has no backward
+#           substep.
+# Arms (each at its own step; per nu), HD_ARMS as `name[:parallel mode]`:
+#   bugP    BUG order P (1-4): `qtt_bug_step!` of the linear flow, the engine's Arnoldi exponential
+#           root (`root = :exp`, exact in the frames) on order-P frames. The flow is linear, so P is
+#           the basis order. Modes as the GP driver: serial, half_sweeps (-t 2), full (K/L/S, -t 3).
+#   tdvp2   two-site TDVP (`qtt_tdvp2_step!`), the steps HD_TDVP_HS (one job per step).
+#   All arms: the same maxdim and truncation tolerance; BUG tolerances scale as `qtt_step_tolerance`.
+# Exact:    the semi-discrete solution u(t) = E_x(t) U0 E_y(t)^T, E(t) = exp(t nu D_1D) from the
+#           eigendecomposition of the dense periodic 1D Laplacian, so the error is time-step + basis +
+#           truncation error only (the spatial discretisation is common to every arm).
+# Metric:   relative L2 error at every snapshot (HD_SNAP); the matched-accuracy table at HD_T.
+# Observables (run and exact): total heat sum(u) dA (conserved by the periodic flow), the energy
+#           sum(u^2) dA (decays), the peak max(u) (decays); the exact field's minimal QTT rank at
+#           relative accuracy 1e-4 and 1e-6 (TT-SVD), against which the runs' bond growth is judged.
+# Output (HD_OUT): heat_steps.csv (per step: bond, BUG frames, discarded weight, TDVP2 backward
+#           growth, wall), heat_snapshots.csv (per snapshot: errors, observables, bond profile),
+#           heat_reference.csv (exact observables and ranks), heat_dissipation.csv (final rows),
+#           heat_fields.csv + fields/*.f32 (u images at HD_FIELD_TIMES, at most 256^2, Float32, x
+#           fastest). Plots: benchmarks/QTTS/plot_heat2d.py <HD_OUT>.
+# Timing:   GD-style: one untimed warm-up step per arm (HD_WARMUP); parallel jobs => indicative.
+#
+# ENV: HD_OUT (required), HD_N (bits per axis, 8 = L 16), HD_T (10.0), HD_SNAP (0.5), HD_NUS
+#      ("1e-4,1e-3,1e-2"), HD_BUG_H (0.1), HD_ARMS ("bug1,bug2,tdvp2"), HD_TDVP_HS
+#      ("0.1,0.05,0.025,0.0125,0.00625"), HD_MAXDIM (128), HD_TOLB (1e-6), HD_TOLT (1e-8), HD_RSVD
+#      ("adaptive"), HD_KRYLOV ("lanczos"), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
+#      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_WARMUP (1),
+#      HD_FIELD_TIMES ("" = none).
+
+include(joinpath(@__DIR__, "common.jl"))
+using Printf
+
+haskey(ENV, "HD_OUT") || error("set HD_OUT to the output directory")
+const OUTPUT_DIR = ENV["HD_OUT"]
+const BITS = env_int("HD_N", 8)
+const FINAL_TIME = env_float("HD_T", 10.0)
+const SNAPSHOT_EVERY = env_float("HD_SNAP", 0.5)
+const DIFFUSIVITIES = env_list("HD_NUS", "1e-4,1e-3,1e-2")
+const BUG_STEP = env_float("HD_BUG_H", 0.1)
+const TDVP_STEPS = env_list("HD_TDVP_HS", "0.1,0.05,0.025,0.0125,0.00625")
+const MAXDIM = env_int("HD_MAXDIM", 128)
+const TOL_BASIS = env_float("HD_TOLB", 1e-6)
+const TOL_TRUNC = env_float("HD_TOLT", 1e-8)
+const RSVD_MODE = Symbol(env_string("HD_RSVD", "adaptive"))
+const KRYLOV_MODE = Symbol(env_string("HD_KRYLOV", "lanczos"))
+# the selection's acceptance as a share of the bond's sample allowance (DDQRExpansion's defaults)
+const EXPANSION = DDQRExpansion(;
+    mode = RSVD_MODE,
+    krylov_mode = KRYLOV_MODE,
+    acceptance_factor = env_float("HD_ACCEPT", 1.0),
+    holdout_width = env_int("HD_HOLDOUT", 4),
+    tail_factor = env_float("HD_TAIL", 0.10),
+    cap_selection = Symbol(env_string("HD_CAPSEL", "storage")),
+)
+# `cbe_bug_step!`'s `bond_ceiling_factor` ("" = the engine default 1.2): each bond's frame may grow to
+# this multiple of its rank. The expansion and the order-p closure frontiers share that room.
+const CEILING_FACTOR = let value = env_string("HD_CEIL", "")
+    isempty(value) ? nothing : parse(Float64, value)
+end
+const WARMUP = env_int("HD_WARMUP", 1) == 1
+const FIELD_TIMES = env_list("HD_FIELD_TIMES", "")
+const IMAGE_STRIDE = max(1, 2^BITS ÷ 256)
+mkpath(OUTPUT_DIR)
+
+"One arm of HD_ARMS: `bugP` (P = 1-4) or `tdvp2`, the BUG parallel mode and the table label."
+function parse_arm(spec::AbstractString)
+    parts = split(strip(spec), ":")
+    name = parts[1]
+    order = startswith(name, "bug") ? parse(Int, name[4:end]) : 0
+    (name == "tdvp2" || 1 <= order <= 4) || error("HD_ARMS: unknown arm $name")
+    mode = length(parts) > 1 ? Symbol(parts[2]) : :serial
+    mode in (:serial, :half_sweeps, :full) || error("HD_ARMS: $spec: unknown mode")
+    name == "tdvp2" && mode !== :serial && error("HD_ARMS: tdvp2 has no parallel mode")
+    return (
+        name = name,
+        order = order,
+        mode = mode,
+        label = mode === :serial ? name : "$name-$mode",
+    )
+end
+const ARMS = [
+    parse_arm(spec) for
+    spec in split(env_string("HD_ARMS", "bug1,bug2,tdvp2"), ",") if !isempty(strip(spec))
+]
+const BUG_ARMS = filter(arm -> arm.order > 0, ARMS)
+const RUN_TDVP = any(arm -> arm.name == "tdvp2", ARMS)
+
+for h in (BUG_STEP, TDVP_STEPS...)
+    ratio = SNAPSHOT_EVERY / h
+    abs(ratio - round(ratio)) < 1e-9 ||
+        error("HD_SNAP = $SNAPSHOT_EVERY is not a multiple of h = $h")
+end
+const SNAPSHOT_TIMES = collect(0.0:SNAPSHOT_EVERY:(FINAL_TIME+1e-12))
+
+# ── the problem ──────────────────────────────────────────────────────────────────────────────────
+const GRID = qtt_grid(BITS, BITS; x = (-1.0, 1.0), y = (-1.0, 1.0))
+const POINTS = 2^BITS
+const CELL = GRID.dx * GRID.dy
+const XS, YS = qtt_coords(GRID)
+
+"The start: two Gaussian blobs, a ring and an oscillating packet (all negligible at the box edge)."
+initial_field(x, y) =
+    exp(-((x - 0.3)^2 + (y + 0.2)^2) / 0.01) +
+    0.7 * exp(-((x + 0.4)^2 + (y - 0.35)^2) / 0.002) +
+    0.5 * exp(-(sqrt(x^2 + y^2) - 0.5)^2 / 0.003) +
+    0.3 * cos(40pi * x) * cos(24pi * y) * exp(-(x^2 + y^2) / 0.05)
+
+const U0 = ComplexF64[initial_field(x, y) for x in XS, y in YS]          # M[ix + 1, iy + 1]
+const U0_CORES = grid_to_qtt(vec(U0), GRID; tol = 1e-12)
+
+"The dense periodic three-point Laplacian of one axis (the stencil of `qtt_d(...; bc = :periodic)`)."
+function periodic_laplacian(points, spacing)
+    matrix = zeros(points, points)
+    for index = 1:points
+        matrix[index, index] = -2 / spacing^2
+        matrix[index, mod1(index + 1, points)] += 1 / spacing^2
+        matrix[index, mod1(index - 1, points)] += 1 / spacing^2
+    end
+    return Symmetric(matrix)
+end
+const AXIS_EIGEN = eigen(periodic_laplacian(POINTS, GRID.dx))   # dx == dy
+
+"The exact semi-discrete field at time `t` for diffusivity `nu` (a matrix on the grid)."
+function exact_field(nu, t)
+    propagator =
+        AXIS_EIGEN.vectors * Diagonal(exp.(t * nu .* AXIS_EIGEN.values)) * AXIS_EIGEN.vectors'
+    return propagator * U0 * transpose(propagator)
+end
+
+"The flow nu (d_xx + d_yy) as a linear QTT flow."
+heat_flow(nu) = LinearFlow(
+    qtt_op(
+        GRID,
+        [
+            (nu, qtt_d(GRID, :x, 2; bc = :periodic), nothing),
+            (nu, nothing, qtt_d(GRID, :y, 2; bc = :periodic)),
+        ],
+    ),
+    1.0,
+)
+
+"Total heat, energy and peak of a grid field."
+heat_observables(field) =
+    (heat = CELL * real(sum(field)), energy = CELL * sum(abs2, field), peak = maximum(real, field))
+
+"One step of `arm` under the linear flow `flow`."
+function arm_step(arm, flow)
+    arm.name == "tdvp2" && return (psi, t, h) ->
+        qtt_tdvp2_step!(psi, flow, t, h; maxdim = MAXDIM, tol_trunc = TOL_TRUNC)
+    parallel = arm.mode === :serial ? false : arm.mode
+    return (psi, t, h) -> qtt_bug_step!(
+        psi,
+        flow,
+        t,
+        h;
+        order = arm.order,
+        root = :exp,
+        maxdim = MAXDIM,
+        tol_basis = TOL_BASIS,
+        tol_trunc = TOL_TRUNC,
+        parallel = parallel,
+        expansion = EXPANSION,
+        bond_ceiling_factor = CEILING_FACTOR,
+    )
+end
+
+
+const FIELD_ROWS = NamedTuple[]
+saves_field(t) = any(time -> isapprox(time, t; atol = 1e-9), FIELD_TIMES)
+
+"Save the real field `field` (a grid matrix), subsampled to at most 256^2, as Float32 under fields/."
+function save_field!(field, labels, t)
+    image = Float32.(real.(field[1:IMAGE_STRIDE:end, 1:IMAGE_STRIDE:end]))
+    mkpath(joinpath(OUTPUT_DIR, "fields"))
+    name = @sprintf("%s_nu%g_h%g_t%g.f32", labels.arm, labels.nu, labels.h, t)
+    write(joinpath(OUTPUT_DIR, "fields", name), image)
+    push!(
+        FIELD_ROWS,
+        (
+            nu = labels.nu,
+            arm = labels.arm,
+            h = labels.h,
+            t = t,
+            nx = size(image, 1),
+            ny = size(image, 2),
+            file = "fields/" * name,
+        ),
+    )
+end
+
+"Run `arm` at step `h` for diffusivity `nu`; every step to `step_rows`, every snapshot to `snapshot_rows`."
+function run_arm!(step_rows, snapshot_rows, nu, arm, h, exact_fields)
+    flow = heat_flow(nu)
+    step! = arm_step(arm, flow)
+    psi = qtt_mps(U0_CORES)
+    t, steps, wall, peak_chi, backward_max = 0.0, 0, 0.0, maximum(bond_dims(psi)), 1.0
+    failed = ""
+    is_bug = arm.order > 0
+    labels = (
+        nu = nu,
+        arm = arm.label,
+        h = h,
+        threads = Threads.nthreads(),
+        rsvd = is_bug ? String(RSVD_MODE) : "",
+        krylov = is_bug ? String(KRYLOV_MODE) : "",
+    )
+    last_snapshot = nothing
+    for snapshot in SNAPSHOT_TIMES
+        while t < snapshot - 1e-9
+            report = nothing
+            seconds = @elapsed try
+                report = step!(psi, t, h)
+            catch error
+                failed = first(split(sprint(showerror, error), '\n'))
+                @printf("%s step %d (t = %g) failed:\n", arm.label, steps + 1, t)
+                showerror(stdout, error, catch_backtrace())
+                println()
+                flush(stdout)
+            end
+            isempty(failed) || break
+            backward_max = max(backward_max, report_field(report, :A_max, 1.0))
+            wall += seconds
+            t += h
+            steps += 1
+            chi = maximum(bond_dims(psi))
+            peak_chi = max(peak_chi, chi)
+            frame = report_field(report, :frame_width, (NaN, NaN))
+            push!(
+                step_rows,
+                merge(
+                    labels,
+                    (
+                        step = steps,
+                        t = t,
+                        chi = chi,
+                        frame_W = frame[1],
+                        frame_Z = frame[2],
+                        discarded = report_field(report, :discarded),
+                        A_max = report_field(report, :A_max),
+                        converged = report_field(report, :converged, ""),
+                        wall_step = seconds,
+                    ),
+                    step_evidence(report),
+                ),
+            )
+            # a run that diverged, or collapsed to (near) zero although the exact heat is conserved
+            state_norm = norm(psi)
+            isfinite(state_norm) || (failed = "non-finite state at t = $t"; break)
+            state_norm < 1e-6 * norm(U0) && (failed = "state collapsed at t = $t"; break)
+        end
+        isempty(failed) || break
+        field = qtt_values(qtt_cores(psi), GRID)
+        saves_field(snapshot) && save_field!(field, labels, snapshot)
+        exact = exact_fields[snapshot]
+        observed = heat_observables(field)
+        last_snapshot = merge(
+            labels,
+            (
+                t = snapshot,
+                steps = steps,
+                err_state = norm(field - exact) / norm(exact),
+                chi = maximum(bond_dims(psi)),
+                chi_peak = peak_chi,
+                chi_profile = join(bond_dims(psi), ";"),
+                heat = observed.heat,
+                energy = observed.energy,
+                peak = observed.peak,
+                A_max = backward_max,
+                wall = wall,
+            ),
+        )
+        push!(snapshot_rows, last_snapshot)
+    end
+    reached_end =
+        isempty(failed) && last_snapshot !== nothing && last_snapshot.t >= FINAL_TIME - 1e-9
+    return merge(
+        labels,
+        (
+            steps = steps,
+            err_state = reached_end ? last_snapshot.err_state : Inf,
+            chi_peak = peak_chi,
+            chi_final = reached_end ? last_snapshot.chi : -1,
+            A_max = backward_max,
+            wall = wall,
+            failed = failed,
+        ),
+    )
+end
+
+print_row(row) = @printf(
+    "nu %-7g %-16s h %-8g steps %5d  err %.3e  chi %4d/%4d  A_max %.2e  %8.1f s  %s\n",
+    row.nu,
+    row.arm,
+    row.h,
+    row.steps,
+    row.err_state,
+    row.chi_peak,
+    row.chi_final,
+    row.A_max,
+    row.wall,
+    row.failed
+)
+
+println(
+    "2D heat: 2^$BITS x 2^$BITS (L = $(2BITS)), T = $FINAL_TIME, snapshots every $SNAPSHOT_EVERY, ",
+    "nus $DIFFUSIVITIES, BUG h = $BUG_STEP, maxdim $MAXDIM, tol_basis $TOL_BASIS, tol_trunc ",
+    "$TOL_TRUNC, threads $(Threads.nthreads()), arms ",
+    join([arm.label for arm in ARMS], ", "),
+    RUN_TDVP ? ", TDVP2 steps $TDVP_STEPS" : "",
+    ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE (acceptance ",
+    "$(EXPANSION.acceptance_factor), holdout $(EXPANSION.holdout_width), tail ",
+    "$(EXPANSION.tail_factor), cap selection $(EXPANSION.cap_selection), ceiling factor ",
+    "$(something(CEILING_FACTOR, "default")))",
+)
+@printf("start rank %d\n", maximum(tt_ranks(U0_CORES)))
+flush(stdout)
+final_rows, step_rows, snapshot_rows, reference_rows =
+    NamedTuple[], NamedTuple[], NamedTuple[], NamedTuple[]
+function write_tables()
+    write_csv(joinpath(OUTPUT_DIR, "heat_dissipation.csv"), final_rows)
+    write_csv(joinpath(OUTPUT_DIR, "heat_steps.csv"), step_rows)
+    write_csv(joinpath(OUTPUT_DIR, "heat_snapshots.csv"), snapshot_rows)
+    write_csv(joinpath(OUTPUT_DIR, "heat_reference.csv"), reference_rows)
+    write_csv(joinpath(OUTPUT_DIR, "heat_fields.csv"), FIELD_ROWS)
+end
+summary_lines = String[]
+for nu in DIFFUSIVITIES
+    lambda_max = 8 / GRID.dx^2
+    @printf(
+        "\nnu %g: lambda_max %.3g, TDVP2 backward bound exp(nu lambda h/2) at h = %g: %.2e\n",
+        nu,
+        lambda_max,
+        BUG_STEP,
+        exp(nu * lambda_max * BUG_STEP / 2)
+    )
+    exact_seconds = @elapsed begin
+        exact_fields = Dict(t => exact_field(nu, t) for t in SNAPSHOT_TIMES)
+        for t in SNAPSHOT_TIMES
+            exact_ranks = map((1e-4, 1e-6)) do tol
+                maximum(tt_ranks(grid_to_qtt(vec(exact_fields[t]), GRID; tol = tol)); init = 1)
+            end
+            push!(
+                reference_rows,
+                merge(
+                    (nu = nu, t = t),
+                    heat_observables(exact_fields[t]),
+                    (chi_exact_1e4 = exact_ranks[1], chi_exact_1e6 = exact_ranks[2]),
+                ),
+            )
+            saves_field(t) && save_field!(exact_fields[t], (nu = nu, arm = "exact", h = 0.0), t)
+        end
+    end
+    @printf("exact fields and ranks in %.1f s\n", exact_seconds)
+    write_tables()
+    flush(stdout)
+    if WARMUP
+        for arm in ARMS
+            arm_step(arm, heat_flow(nu))(qtt_mps(U0_CORES), 0.0, 1e-3)
+        end
+    end
+    bug_errors = Dict{String,Float64}()
+    for arm in BUG_ARMS
+        row = run_arm!(step_rows, snapshot_rows, nu, arm, BUG_STEP, exact_fields)
+        print_row(row)
+        push!(final_rows, row)
+        bug_errors[arm.label] = row.err_state
+        write_tables()
+        flush(stdout)
+    end
+    RUN_TDVP || continue
+    finite_errors = filter(isfinite, collect(values(bug_errors)))
+    strictest = isempty(finite_errors) ? 0.0 : minimum(finite_errors)
+    tdvp_rows = NamedTuple[]
+    for h in TDVP_STEPS
+        row = run_arm!(step_rows, snapshot_rows, nu, parse_arm("tdvp2"), h, exact_fields)
+        print_row(row)
+        push!(final_rows, row)
+        push!(tdvp_rows, row)
+        write_tables()
+        flush(stdout)
+        row.err_state <= strictest && break
+    end
+    for (label, target) in sort(collect(bug_errors))
+        matching =
+            sort([row for row in tdvp_rows if row.err_state <= target]; by = row -> row.steps)
+        push!(
+            summary_lines,
+            isempty(matching) ?
+            @sprintf("nu %g %s: err %.3e | TDVP2 not matched", nu, label, target) :
+            @sprintf(
+                "nu %g %s: %d steps, err %.3e | TDVP2 %d steps (%.0fx, h = %g), err %.3e",
+                nu,
+                label,
+                round(Int, FINAL_TIME / BUG_STEP),
+                target,
+                first(matching).steps,
+                first(matching).steps / round(Int, FINAL_TIME / BUG_STEP),
+                first(matching).h,
+                first(matching).err_state
+            ),
+        )
+    end
+end
+if !isempty(summary_lines)
+    println("\nmatched accuracy: TDVP2 steps to reach each BUG error at h = $BUG_STEP")
+    foreach(println, summary_lines)
+end
+println("HEAT2D-DONE")
