@@ -5,6 +5,20 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Fixed (numerical behaviour: the per-bond work ceiling)
+
+- The bond expansion of a half-sweep may fill only half of a bond's room above its start rank
+  (`expansion_ceiling`, `EXPANSION_ROOM_SHARE = 0.5`); the local Krylov directions and the order-p
+  closure frontiers, which run after it under the same ceiling, keep the rest. Before, an expansion
+  that selects many directions (`DDQRExpansion(mode = :adaptive)`, ~100-140 per step) filled the
+  whole ceiling and starved both. Damped GP L = 16, gamma 1, order 2, h 0.1, T 3, serial and
+  half-sweeps: error 3.7-4.6e-4 and rank 33 -> 45, against 1.73e-4 at rank 33 with the ranked
+  `:rank_tail` selection or under a 4 d D_b ceiling; the K/L/S step was unaffected.
+- `work_ceiling_rule = :bond` clamps at `d*maxdim` (was `maxdim`): a bond at `maxdim` kept no
+  working room, so its step neither expanded nor closed its frontiers (damped GP gamma 0: every
+  half-sweep root frame pinned at 128 = maxdim from t = 1.3, the K/L/S frames at 256). The state is
+  still cut to `maxdim` by the final compression.
+
 ### Changed (numerical behaviour: XX-tuned defaults of `cbe_bug_step!`)
 
 - `DDQRExpansion()` is `mode = :rank_tail`, `fixed_width = 8` (was `:adaptive`): one 8-column DD

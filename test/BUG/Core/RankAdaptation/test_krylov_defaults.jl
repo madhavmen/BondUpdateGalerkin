@@ -81,7 +81,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         @test norm(
             dense_state(non_hermitian_default.state) - dense_state(non_hermitian_arnoldi.state),
         ) == 0
-        # the default per-bond ceiling: every frame within min(ceil(1.2 d D_b), maxdim)
+        # the default per-bond ceiling: every frame within min(ceil(1.2 d D_b), d*maxdim)
         ceilings = bond_work_ceilings(bond_dims(start_state), site_dim, 128; factor = 1.2)
         @test all(default_step.info.expanded .<= ceilings)
         @test all(

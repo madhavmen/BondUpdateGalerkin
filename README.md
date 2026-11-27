@@ -67,7 +67,7 @@ The defaults are the most efficient settings measured on the U(1) XX chain (doma
 |---|---|---|
 | bond expansion | `DDQRExpansion(mode = :rank_tail, fixed_width = 8)`: one 8-column DD sketch, rank from its own tail | `mode = :adaptive` (holdout-certified), `:rank_adaptive`, `:rank_fast`, `:fixed` |
 | local Krylov recurrence | `krylov_mode = :auto`: adaptive Lanczos on a Hermitian step, Arnoldi with `hermitian = false` | `:lanczos`, `:arnoldi` |
-| work ceiling | `work_ceiling_rule = :bond`, `bond_ceiling_factor = 1.2`: frames up to `min(ceil(1.2 d D_b), maxdim)` | `:maxdim` (one ceiling `d*maxdim`), `:bond_strict`, `:frame_root` |
+| work ceiling | `work_ceiling_rule = :bond`, `bond_ceiling_factor = 1.2`: frames up to `min(ceil(1.2 d D_b), d*maxdim)`, of which the bond expansion may fill half the room above `D_b` | `:maxdim` (one ceiling `d*maxdim`), `:bond_strict`, `:frame_root` |
 
 On that benchmark every BUG setting beat TDVP2 (1.3-25x lower error, 2.5-2.9x faster) without
 bond-dimension bloat. `:rank_tail` has no independent certificate, so run it with `order >= 2`.

@@ -93,7 +93,8 @@ function _expand_bond!(
         rch,
         side;
         cx.exkw...,
-        workcap = _cap_at(cx.wcap, bond),
+        # the expansion leaves room under the ceiling for the Krylov stage and the closure
+        workcap = expansion_ceiling(_cap_at(cx.wcap, bond), frame.old_rank),
         ledger = ledger,
         rng = rng,
         kc = acc.kc,

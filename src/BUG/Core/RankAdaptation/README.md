@@ -28,12 +28,16 @@ same directions; Lanczos needs one inner product per step instead of CGS2 agains
 ## The work ceiling
 
 Every DD-QR CBE and local Krylov stage of bond `b` is capped (`cbe_bug_step!`'s
-`work_ceiling_rule`, default `:bond`) at `min(ceil(1.2 d D_b), maxdim)`, `D_b` the bond's dimension
-at the start of the step (`bond_work_ceilings`, `DEFAULT_BOND_CEILING_FACTOR`). It held on the XX
-domain wall with no violations and no bond-dimension bloat. Two known limits, measured on a Neel
+`work_ceiling_rule`, default `:bond`) at `min(ceil(1.2 d D_b), d*maxdim)`, `D_b` the bond's
+dimension at the start of the step (`bond_work_ceilings`, `DEFAULT_BOND_CEILING_FACTOR`). It held on
+the XX domain wall with no violations and no bond-dimension bloat. The stages share the room above
+`D_b`: the bond expansion runs first and may fill only half of it (`expansion_ceiling`,
+`EXPANSION_ROOM_SHARE`), so the local Krylov directions and the closure frontiers that follow keep
+room (an expansion that selects many directions otherwise starves both: damped GP, L = 16, error
+doubled and rank 33 -> 45). The clamp is `d*maxdim`, not `maxdim`, so a bond at `maxdim` still has
+working room; the final compression cuts the state to `maxdim`. A known limit, measured on a Neel
 quench: a product state's first step gets `ceil(1.2 d)` per bond, which can be below what a bulk
-quench needs, and a bond at `maxdim` leaves its frame no room. `work_ceiling_rule = :maxdim` (one
-ceiling `d*maxdim`) avoids both.
+quench needs; `work_ceiling_rule = :maxdim` (one ceiling `d*maxdim`) avoids it.
 
 ## Files
 

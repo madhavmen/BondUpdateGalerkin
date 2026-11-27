@@ -57,9 +57,11 @@ function cbe_bug_step!(
     # the stage width.
     krylov_rank_tol::Float64 = 0.0,
     # The working-rank ceiling of every DD-QR CBE and local Krylov stage. `:bond` (default):
-    # `min(ceil(f*d*D_b), maxdim)` at bond `b`, from its dimension at the start of the step
+    # `min(ceil(f*d*D_b), d*maxdim)` at bond `b`, from its dimension at the start of the step
     # (`bond_work_ceilings`), `f = bond_ceiling_factor`; `nothing` is `f = 1.2` (the XX default,
-    # `benchmarks/XXT5/results/dw_L64`), an explicit `0` is the older `min(2*d*D_b, maxdim)`.
+    # `benchmarks/XXT5/results/dw_L64`), an explicit `0` is `min(2*d*D_b, d*maxdim)`. The bond
+    # expansion fills at most half the room above `D_b` (`expansion_ceiling`); the Krylov stage
+    # and the closure frontiers get the rest.
     # `:maxdim`: one ceiling `max(d*maxdim, d*D_max)` for every bond (`work_ceiling`).
     # This cap is on DD/Krylov/closure working frames, not a truncation accuracy target.
     # `:bond_strict` enforces min(ceil(f*D_b), maxdim), WITHOUT the physical d.

@@ -456,7 +456,7 @@ work_ceiling(maxdim::Int, bond_rank::Int, site_dim::Int = 2) =
 
 """
 `cbe_bug_step!`'s `bond_ceiling_factor` under its default `work_ceiling_rule = :bond`: frames up
-to `min(ceil(1.2*d*D_b), maxdim)`. The most efficient cap measured on the U(1) XX domain wall
+to `min(ceil(1.2*d*D_b), d*maxdim)`. The most efficient cap measured on the U(1) XX domain wall
 (`benchmarks/XXT5/results/dw_L64`: no cap violations, no chi bloat).
 """
 const DEFAULT_BOND_CEILING_FACTOR = 1.2
@@ -466,16 +466,20 @@ const DEFAULT_BOND_CEILING_FACTOR = 1.2
 
 The per-bond alternative to [`work_ceiling`](@ref) (`cbe_bug_step!`'s `work_ceiling_rule =
 :bond`): the trial space at bond `b` may reach `2*d*bond_ranks[b]`, twice the one-site space that
-bond's own frame reaches, but never more than `maxdim`. On a nonlocal generator the global ceiling
-`d*maxdim` lets the closure stage fill every bond towards it while the state's largest bond is far
-smaller (dissipative A2 at L = 24: towards 1024 against 378). A bond then grows by at most `2d` per
-step, which at `d = 2` is TDVP2's `d^2`. The ceiling bounds the whole frame, so a bond above
-`maxdim/2` cannot take its full rank-`2r` augmentation, and a bond at `maxdim` takes none
-(`workcap_reached` reports it).
+bond's own frame reaches, but never more than `d*maxdim`. On a nonlocal generator the global
+ceiling `d*maxdim` lets the closure stage fill every bond towards it while the state's largest bond
+is far smaller (dissipative A2 at L = 24: towards 1024 against 378). A bond then grows by at most
+`2d` per step, which at `d = 2` is TDVP2's `d^2`.
+
+The clamp is `d*maxdim`, the one-site space a rank-`maxdim` frame reaches (TDVP2's two-site working
+space), and not `maxdim`: a working frame clamped at `maxdim` leaves a bond already at `maxdim` no
+room at all, so from then on the step neither expands nor closes its frontiers there (damped GP at
+gamma = 0, L = 16: every half-sweep root frame pinned at 128 = maxdim from t = 1.3 while the K/L/S
+frames reached 256). The state is still cut to `maxdim` by the step's final compression.
 
 `factor > 0` (`cbe_bug_step!`'s `bond_ceiling_factor`) replaces `2*d` by
 `factor*d`: the entire DD + local Krylov + closure working frame at bond `b` is limited
-to `min(ceil(factor*site_dim*D_b), maxdim)`. For `factor = 1.2`, initially rank-one
+to `min(ceil(factor*site_dim*D_b), site_dim*maxdim)`. For `factor = 1.2`, initially rank-one
 bonds can grow working frames up to 3, 4, 5 at physical dimensions d = 2, 3, 4.
 This is a per-step resource limit, not a guarantee of the requested accuracy. The
 floating-point product is rounded to nine decimal digits before applying `ceil`,
@@ -490,8 +494,31 @@ function bond_work_ceilings(
     ceiling_of(bond_rank) =
         factor > 0 ? ceil(Int, round(factor * site_dim * bond_rank; digits = 9)) :
         2 * site_dim * bond_rank
-    return [max(min(ceiling_of(bond_rank), maxdim), 1) for bond_rank in bond_ranks]
+    return [max(min(ceiling_of(bond_rank), site_dim * maxdim), 1) for bond_rank in bond_ranks]
 end
+
+"""
+The share of a bond's room above its old rank (`workcap - old_rank`) that the bond expansion may
+fill. The rest is left to the stages that come after it under the same ceiling: the local Krylov
+directions of the K/L frame (Tests C/D) and the order-p closure frontiers. Without the reservation
+an expansion that selects many directions (`DDQRExpansion(mode = :adaptive)` keeps every
+holdout-certified QR column, ~100-140 per step on the L = 16 damped GP) fills the whole ceiling first
+and starves both: in the standard step the error doubled and the rank grew 33 -> 45 at the default
+ceiling, while the same expansion under a 4 d D_b ceiling, and the ranked `:rank_tail` selection
+(3-19 directions per step) under the default one, gave the reference error.
+"""
+const EXPANSION_ROOM_SHARE = 0.5
+
+"""
+    expansion_ceiling(workcap, old_rank) -> Int
+
+The ceiling the bond expansion of a half-sweep is held to: `old_rank` plus
+[`EXPANSION_ROOM_SHARE`](@ref) of the room `workcap - old_rank` (rounded up, so one free direction
+stays available), never above `workcap`. `workcap <= 0` (no ceiling) is returned unchanged.
+"""
+expansion_ceiling(workcap::Int, old_rank::Int) =
+    workcap <= 0 ? workcap :
+    min(workcap, old_rank + ceil(Int, EXPANSION_ROOM_SHARE * max(workcap - old_rank, 0)))
 
 """
     bond_work_ceilings_strict(bond_ranks, maxdim; factor=1.2)

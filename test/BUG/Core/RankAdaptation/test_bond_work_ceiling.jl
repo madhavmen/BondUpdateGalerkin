@@ -1,20 +1,25 @@
 # `cbe_bug_step!`'s `work_ceiling_rule = :bond` (the default): every bond's DD-QR CBE and local
-# Krylov stage is capped at `min(ceil(f*d*D_b), maxdim)` of that bond, its dimension at the start of
-# the step, with `f = bond_ceiling_factor` (default 1.2); an explicit `f = 0` is `min(2*d*D_b,
-# maxdim)`. `:maxdim` is one `max(d*maxdim, d*D_max)` for every bond. Sized to run in seconds
-# (Heisenberg, L = 8, U(1), exact selection).
+# Krylov stage is capped at `min(ceil(f*d*D_b), d*maxdim)` of that bond, its dimension at the start
+# of the step, with `f = bond_ceiling_factor` (default 1.2); an explicit `f = 0` is `min(2*d*D_b,
+# d*maxdim)`. `:maxdim` is one `max(d*maxdim, d*D_max)` for every bond. The bond expansion may fill
+# only `expansion_ceiling`'s share of a bond's room, the rest is the Krylov stage's and the
+# closure's. Sized to run in seconds (Heisenberg, L = 8, U(1), exact selection unless stated).
 #
-#   - `bond_work_ceilings` values, never 0; `_cap_at` reads one bond's ceiling from either form;
+#   - `bond_work_ceilings` values, never 0, clamped at d*maxdim; `_cap_at` reads one bond's ceiling
+#     from either form; `expansion_ceiling` values;
 #   - from a product state the frames and bonds stay within ceil(1.2 d) by default, 2d at f = 0,
 #     and D_work is the largest ceiling;
 #   - from an entangled state, orders 2 and 3: the default is `:bond` at 1.2 bitwise, every frame
 #     within its bond's ceiling, a stage no wider than under the global rule;
-#   - the maxdim side binding, and the factor 1.2 against 2d;
+#   - the maxdim side binding: frames within min(2 d D_b, d*maxdim), so a bond at maxdim still
+#     has room, while the state is cut to maxdim; the factor 1.2 against 2d;
+#   - the adaptive (holdout-certified) expansion, orders 2 and 3: every bond admits at most its
+#     share of the room, and the frames stay within the ceilings;
 #   - an unknown rule, and a factor without a per-bond rule or not above 1, are refused.
 
 using Test, LinearAlgebra
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB
-import BondUpdateGalerkin.BUG: _cap_at
+import BondUpdateGalerkin.BUG: _cap_at, expansion_ceiling
 
 include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
 
@@ -22,14 +27,22 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
     @testset "bond_work_ceilings" begin
         @test bond_work_ceilings([1, 3, 8], 2, 1024) == [4, 12, 32]
         @test bond_work_ceilings([0, 5], 4, 1024) == [1, 40]    # never 0, which admits nothing
-        @test bond_work_ceilings([1, 3, 8, 40], 2, 16) == [4, 12, 16, 16]
+        # clamped at d*maxdim, so a bond at maxdim (16) keeps room above it
+        @test bond_work_ceilings([1, 3, 8, 16, 40], 2, 16) == [4, 12, 32, 32, 32]
         # ceil(f*d*D_b) scales with physical site dimension and avoids rounding artifacts.
         @test bond_work_ceilings([1, 5, 10, 65], 2, 1024; factor = 1.2) == [3, 12, 24, 156]
         @test bond_work_ceilings([1, 5, 10], 3, 1024; factor = 1.2) == [4, 18, 36]
         @test bond_work_ceilings([1, 5, 10], 4, 1024; factor = 1.2) == [5, 24, 48]
-        @test bond_work_ceilings([0, 65], 2, 70; factor = 1.2) == [1, 70]
+        @test bond_work_ceilings([0, 65], 2, 70; factor = 1.2) == [1, 140]
+        @test bond_work_ceilings([70], 2, 70; factor = 1.2) == [140]
         @test _cap_at(1024, 3) == 1024
         @test _cap_at([2, 6, 16], 2) == 6
+        # old rank + half the room above it, rounded up; never above the ceiling
+        @test expansion_ceiling(24, 10) == 17
+        @test expansion_ceiling(3, 1) == 2       # one free direction stays available
+        @test expansion_ceiling(11, 10) == 11
+        @test expansion_ceiling(10, 10) == 10    # no room
+        @test expansion_ceiling(0, 7) == 0       # no ceiling
     end
 
     set_symmetry!(:U1)
@@ -96,13 +109,35 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         end
     end
 
-    @testset "maxdim binds: every frame within min(2*d*D_b, maxdim)" begin
+    @testset "maxdim binds: every frame within min(2*d*D_b, d*maxdim)" begin
         small_maxdim = max(maximum(start_bonds), 2)
         capped_ceilings = bond_work_ceilings(start_bonds, site_dim, small_maxdim)
         @test any(capped_ceilings .< ceilings)                # fixture guard: the cap binds
         capped = ceiling_step(; order = 2, maxdim = small_maxdim, twice_site...)
         @test all(capped.widths .<= capped_ceilings)
+        # a bond at maxdim still has room: its working frame may pass maxdim, the state may not
+        @test any(capped.widths .> small_maxdim)
         @test all(bond_dims(capped.state) .<= small_maxdim)
+    end
+
+    @testset "the adaptive expansion fills at most its share of the room (order $order)" for order in
+                                                                                             (2, 3)
+        default_ceilings = bond_work_ceilings(start_bonds, site_dim, 64; factor = 1.2)
+        shares = expansion_ceiling.(default_ceilings, start_bonds) .- start_bonds
+        state = copy(start_state)
+        info = cbe_bug_step!(
+            state,
+            hamiltonian,
+            time_step;
+            step_settings...,
+            exact = false,
+            order = order,
+            expansion = DDQRExpansion(mode = :adaptive),
+        )
+        @test any(info.n_new .> 0)                            # fixture guard: it expands
+        @test all(info.n_new .<= shares)
+        @test all(info.expanded .<= default_ceilings)
+        @test all(bond_dims(state) .<= default_ceilings)
     end
 
     @testset "bond_ceiling_factor = 1.2: every frame within ceil(1.2*d*D_b)" begin
