@@ -40,14 +40,15 @@
 #      ("rank_adaptive"), HD_KRYLOV ("lanczos"), HD_KRYLOV_RANK_RATIO (1.0; 0 = sequential Krylov
 #      selection), HD_KRYLOV_WEIGHT ("unit"; "propagated" = the experimental local stopping
 #      weight), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
-#      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_WARMUP (1),
+#      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_TDVP_KRYLOV_TOL
+#      (1e-12, TDVP2's local exponential tolerance), HD_WARMUP (1),
 #      HD_FIELD_TIMES ("" = none).
 
 include(joinpath(@__DIR__, "common.jl"))
 using Printf, Profile
 
-# HD_PROFILE=1: every BUG arm runs under the sampling profiler (5 ms) and writes its flat profile to
-# HD_OUT/profile_<arm>_nu<nu>_h<h>.txt; its wall times are then not timings.
+# HD_PROFILE=1: every arm (BUG and each TDVP2 step) runs under the sampling profiler (5 ms) and
+# writes its flat profile to HD_OUT/profile_<arm>_nu<nu>_h<h>.txt; its wall times are then not timings.
 const PROFILE_RUN = env_int("HD_PROFILE", 0) == 1
 PROFILE_RUN && Profile.init(n = 10_000_000, delay = 0.005)
 
@@ -88,6 +89,9 @@ const EXPANSION = DDQRExpansion(;
 const CEILING_FACTOR = let value = env_string("HD_CEIL", "")
     isempty(value) ? nothing : parse(Float64, value)
 end
+# TDVP2's local Krylov tolerance (`qtt_tdvp2_step!(tol_krylov)`, the relative a-posteriori tail of
+# every local exponential); 1e-12 = the step's default.
+const TDVP_KRYLOV_TOL = env_float("HD_TDVP_KRYLOV_TOL", 1e-12)
 const WARMUP = env_int("HD_WARMUP", 1) == 1
 const FIELD_TIMES = env_list("HD_FIELD_TIMES", "")
 const IMAGE_STRIDE = max(1, 2^BITS ÷ 256)
@@ -176,8 +180,15 @@ heat_observables(field) =
 
 "One step of `arm` under the linear flow `flow`."
 function arm_step(arm, flow)
-    arm.name == "tdvp2" && return (psi, t, h) ->
-        qtt_tdvp2_step!(psi, flow, t, h; maxdim = MAXDIM, tol_trunc = TOL_TRUNC)
+    arm.name == "tdvp2" && return (psi, t, h) -> qtt_tdvp2_step!(
+        psi,
+        flow,
+        t,
+        h;
+        maxdim = MAXDIM,
+        tol_trunc = TOL_TRUNC,
+        tol_krylov = TDVP_KRYLOV_TOL,
+    )
     parallel = arm.mode === :serial ? false : arm.mode
     return (psi, t, h) -> qtt_bug_step!(
         psi,
@@ -342,7 +353,7 @@ println(
     "nus $DIFFUSIVITIES, BUG h = $BUG_STEP, maxdim $MAXDIM, tol_basis $TOL_BASIS, tol_trunc ",
     "$TOL_TRUNC, threads $(Threads.nthreads()), arms ",
     join([arm.label for arm in ARMS], ", "),
-    RUN_TDVP ? ", TDVP2 steps $TDVP_STEPS" : "",
+    RUN_TDVP ? ", TDVP2 steps $TDVP_STEPS (tol_krylov $TDVP_KRYLOV_TOL)" : "",
     ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE (weight ",
     "$(EXPANSION.krylov_weight)) ranked at ",
     "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
@@ -396,46 +407,37 @@ for nu in DIFFUSIVITIES
             arm_step(arm, heat_flow(nu))(qtt_mps(U0_CORES), 0.0, 1e-3)
         end
     end
-    bug_errors = Dict{String,Float64}()
-    for arm in BUG_ARMS
-        row = if PROFILE_RUN
-            Profile.clear()
-            profiled = Profile.@profile run_arm!(
-                step_rows,
-                snapshot_rows,
-                nu,
-                arm,
-                BUG_STEP,
-                exact_fields,
+    # one arm at step `h`, under the sampling profiler when HD_PROFILE=1
+    function measured_run(arm, h)
+        PROFILE_RUN || return run_arm!(step_rows, snapshot_rows, nu, arm, h, exact_fields)
+        Profile.clear()
+        profiled = Profile.@profile run_arm!(step_rows, snapshot_rows, nu, arm, h, exact_fields)
+        open(joinpath(OUTPUT_DIR, @sprintf("profile_%s_nu%g_h%g.txt", arm.label, nu, h)), "w") do io
+            Profile.print(
+                IOContext(io, :displaysize => (100000, 250)),
+                format = :flat,
+                sortedby = :count,
+                noisefloor = 2,
+                C = false,
             )
-            open(
-                joinpath(OUTPUT_DIR, @sprintf("profile_%s_nu%g_h%g.txt", arm.label, nu, BUG_STEP)),
-                "w",
-            ) do io
-                Profile.print(
-                    IOContext(io, :displaysize => (100000, 250)),
-                    format = :flat,
-                    sortedby = :count,
-                    noisefloor = 2,
-                    C = false,
-                )
-            end
-            profiled
-        else
-            run_arm!(step_rows, snapshot_rows, nu, arm, BUG_STEP, exact_fields)
         end
+        return profiled
+    end
+    bug_rows = Dict{String,NamedTuple}()
+    for arm in BUG_ARMS
+        row = measured_run(arm, BUG_STEP)
         print_row(row)
         push!(final_rows, row)
-        bug_errors[arm.label] = row.err_state
+        bug_rows[arm.label] = row
         write_tables()
         flush(stdout)
     end
     RUN_TDVP || continue
-    finite_errors = filter(isfinite, collect(values(bug_errors)))
+    finite_errors = filter(isfinite, [row.err_state for row in values(bug_rows)])
     strictest = isempty(finite_errors) ? 0.0 : minimum(finite_errors)
     tdvp_rows = NamedTuple[]
     for h in TDVP_STEPS
-        row = run_arm!(step_rows, snapshot_rows, nu, parse_arm("tdvp2"), h, exact_fields)
+        row = measured_run(parse_arm("tdvp2"), h)
         print_row(row)
         push!(final_rows, row)
         push!(tdvp_rows, row)
@@ -443,23 +445,35 @@ for nu in DIFFUSIVITIES
         flush(stdout)
         row.err_state <= strictest && break
     end
-    for (label, target) in sort(collect(bug_errors))
-        matching =
-            sort([row for row in tdvp_rows if row.err_state <= target]; by = row -> row.steps)
+    # matched accuracy: the cheapest TDVP2 run (by wall) whose error is within the BUG arm's
+    for (label, bug) in sort(collect(bug_rows); by = first)
+        matching = sort(
+            [row for row in tdvp_rows if row.err_state <= bug.err_state];
+            by = row -> row.wall,
+        )
         push!(
             summary_lines,
             isempty(matching) ?
-            @sprintf("nu %g %s: err %.3e | TDVP2 not matched", nu, label, target) :
             @sprintf(
-                "nu %g %s: %d steps, err %.3e | TDVP2 %d steps (%.0fx, h = %g), err %.3e",
+                "nu %g %s: err %.3e, %.1f s | TDVP2 not matched",
                 nu,
                 label,
-                round(Int, FINAL_TIME / BUG_STEP),
-                target,
-                first(matching).steps,
-                first(matching).steps / round(Int, FINAL_TIME / BUG_STEP),
+                bug.err_state,
+                bug.wall
+            ) :
+            @sprintf(
+                "nu %g %s: %d steps, err %.3e, %.1f s | TDVP2 h = %g: %d steps (%.0fx), err %.3e, %.1f s (wall %.1fx)",
+                nu,
+                label,
+                bug.steps,
+                bug.err_state,
+                bug.wall,
                 first(matching).h,
-                first(matching).err_state
+                first(matching).steps,
+                first(matching).steps / max(bug.steps, 1),
+                first(matching).err_state,
+                first(matching).wall,
+                first(matching).wall / max(bug.wall, eps())
             ),
         )
     end
