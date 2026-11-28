@@ -14,6 +14,7 @@ never against the code under test.
 |---|---|---|
 | `BUG/Core/TensorNetworks/` | `test_symmetric_mps.jl` | The `SymMPS` container and its canonical form. |
 | | `test_oplus_direct.jl` | Telum's vector `oplus` without stored w-matrices (U(1), none): the direct per-sector fill equals the padded sum exactly. |
+| | `test_svd_rank_rule.jl` | Telum's `svd(...; rank_rule)` (U(1), none): the rank decided inside one SVD equals the second SVD at `Nkeep` = that rank, factors and lists exactly. |
 | | `test_sectors.jl` | Reachable sectors, and that `K1` lies inside `U0`'s range after `P_perp`. |
 | | `test_fusion_cache.jl` | The fusion-basis memo: a hit returns exactly what a miss computes, the tag and the symmetry mode are part of the key, the memo stays inside its element budget. |
 | | `test_mpo.jl` | An on-site MPO and the exact MPO-MPS product, with and without U(1). |

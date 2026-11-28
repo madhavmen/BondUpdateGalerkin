@@ -2019,9 +2019,12 @@ function svd_std(q::AbstractTLArray{T, QD, N, RD, QT, PS, M, RMT},
                  get_lists::Bool = false,
                  randomize::Bool = false, random_mode = :proportional,
                  random_tol = 0.1, random_niter = 2, random_oversampling = 10,
-                 random_rng = Random.default_rng()) where {T, QD, N, RD, QT, PS, M, RMT, L}
+                 random_rng = Random.default_rng(),
+                 rank_rule = nothing) where {T, QD, N, RD, QT, PS, M, RMT, L}
     _validate_random_svd(randomize, Nkeep, random_mode, random_tol, random_niter,
                          random_oversampling, random_rng)
+    isnothing(rank_rule) || !randomize ||
+        throw(ArgumentError("rank_rule needs the exact SVD (randomize = false)"))
     materialize(q)
     @assert isnothing(Nkeep) || Nkeep >= 0 "Nkeep must be non-negative"
     @assert issorted(left_legs)
@@ -2030,7 +2033,7 @@ function svd_std(q::AbstractTLArray{T, QD, N, RD, QT, PS, M, RMT},
                                       cutoff=cutoff, Nkeep=Nkeep, get_lists=get_lists,
                                       randomize=randomize, random_niter=random_niter,
                                       random_oversampling=random_oversampling,
-                                      random_rng=random_rng)
+                                      random_rng=random_rng, rank_rule=rank_rule)
     symmetries = product_symms(PS)
 
     R = QD - L
@@ -2059,7 +2062,20 @@ function svd_std(q::AbstractTLArray{T, QD, N, RD, QT, PS, M, RMT},
 
     keep_per_class, kept_list, trunc_list =
         _select_svd_cgtsvd_entries(class_results, PS, irrepdim_caches, cutoff, Nkeep;
-                                   get_lists=get_lists)
+                                   get_lists=get_lists || !isnothing(rank_rule))
+    if !isnothing(rank_rule)
+        # The class factorizations do not depend on Nkeep, and the selection is a stable
+        # global sort of their values: reselecting at the rule's count is exactly the
+        # result of a second svd with Nkeep = that count.
+        rule_keep = clamp(Int(rank_rule(kept_list, trunc_list)), 0, length(kept_list))
+        if rule_keep < length(kept_list)
+            keep_per_class, kept_list, trunc_list =
+                _select_svd_cgtsvd_entries(class_results, PS, irrepdim_caches, cutoff,
+                                           rule_keep; get_lists=get_lists)
+        elseif !get_lists
+            kept_list, trunc_list = nothing, nothing
+        end
+    end
     class_ranges, sector_counts, sector_order =
         _svd_cgtsvd_class_ranges(class_results, keep_per_class, Val(N))
 
@@ -2218,7 +2234,7 @@ function _svd_unsymmetric(q::AbstractTLArray{T, QD, 0},
                           Nkeep::Union{Nothing, Int},
                           get_lists::Bool,
                           randomize::Bool=false, random_niter=2, random_oversampling=10,
-                          random_rng=Random.default_rng()) where {T, QD, L}
+                          random_rng=Random.default_rng(), rank_rule=nothing) where {T, QD, L}
     right_legs = _svd_right_legs(Val(QD), left_legs)
     rmt, scale = sector_rmt_permuted(q, 1, _identity_rmt_perm(Val(QD)))
     dense = Array(scale .* rmt)
@@ -2236,6 +2252,15 @@ function _svd_unsymmetric(q::AbstractTLArray{T, QD, 0},
     keep = findall(>(threshold), F.S)
     if !isnothing(Nkeep)
         resize!(keep, min(Nkeep, length(keep)))
+    end
+    if !isnothing(rank_rule)
+        # `F.S` is descending, so `keep` is a prefix: its first entries are what a second svd
+        # with Nkeep = the rule's count keeps
+        Entry = Tuple{Float64, Int, Tuple{}, Int}
+        rule_kept = Entry[(Float64(F.S[index]), 1, (), index) for index in keep]
+        rule_trunc = Entry[(Float64(F.S[index]), 1, (), index)
+                           for index in setdiff(collect(eachindex(F.S)), keep)]
+        resize!(keep, clamp(Int(rank_rule(rule_kept, rule_trunc)), 0, length(keep)))
     end
     singular_values = F.S[keep]
     k = length(keep)
@@ -2298,6 +2323,12 @@ contain `(value, degeneracy, sector, index_within_sector)` entries. In randomize
 mode, only computed candidates appear in either list; uncomputed singular
 values are absent. Cutoff may return fewer than `Nkeep` values, without growing
 the candidate pool. Output bond conventions and list structure match exact SVD.
+
+`rank_rule`, when given, is a function `(kept_list, trunc_list) -> count` called once the
+`cutoff`/`Nkeep` selection is made, with the lists `get_lists=true` would return for it. The
+result keeps the first `count` of those values (clamped to `0:length(kept_list)`) and is the
+result of `svd` with `Nkeep = count`, lists included, without factorizing a second time. It
+needs the exact SVD (`randomize=false`).
 """
 function LinearAlgebra.svd(q::AbstractTLArray{T, QD, N, RD},
                     left_legs,
@@ -2308,12 +2339,14 @@ function LinearAlgebra.svd(q::AbstractTLArray{T, QD, N, RD},
                     get_lists::Bool = false,
                     randomize::Bool = false, random_mode = :proportional,
                     random_tol = 0.1, random_niter = 2, random_oversampling = 10,
-                    random_rng = Random.default_rng()) where {T, QD, N, RD}
+                    random_rng = Random.default_rng(),
+                    rank_rule = nothing) where {T, QD, N, RD}
     left_legs_ = Tuple(_normalize_svd_left_legs(left_legs, QD))
     return svd_std(q, left_legs_, left_tag, right_tag;
                    cutoff=cutoff, Nkeep=Nkeep, get_lists=get_lists,
                    randomize=randomize, random_mode=random_mode, random_tol=random_tol,
-                   random_niter=random_niter, random_oversampling=random_oversampling, random_rng=random_rng)
+                   random_niter=random_niter, random_oversampling=random_oversampling,
+                   random_rng=random_rng, rank_rule=rank_rule)
 end
 
 """
@@ -2350,11 +2383,12 @@ function LinearAlgebra.svd(q::AbstractTLArray{T, QD, N, RD},
                     get_lists::Bool=false,
                     randomize::Bool=false, random_mode=:proportional,
                     random_tol=0.1, random_niter=2, random_oversampling=10,
-                    random_rng=Random.default_rng()) where {T, QD, N, RD}
+                    random_rng=Random.default_rng(), rank_rule=nothing) where {T, QD, N, RD}
     left_legs = _select_svd_left_legs(q; dir=dir, itag=itag, plev=plev, lock=lock, rev=rev)
     return svd(q, left_legs, left_tag, right_tag; cutoff=cutoff, Nkeep=Nkeep, get_lists=get_lists,
                randomize=randomize, random_mode=random_mode, random_tol=random_tol,
-               random_niter=random_niter, random_oversampling=random_oversampling, random_rng=random_rng)
+               random_niter=random_niter, random_oversampling=random_oversampling,
+               random_rng=random_rng, rank_rule=rank_rule)
 end
 
 

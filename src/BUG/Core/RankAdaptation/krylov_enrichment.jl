@@ -144,18 +144,23 @@ function _extend_frame(
     # The legs `svd` keeps on its `U`: the frame's (link, site) pair.
     legs = side === :left ? (1, 2) : (2, 3)
     cut = _rank_cut(0.0, direction, norm(residual))
-    res = svd(residual, legs, _TAG_K, _TAG_KR; cutoff = cut, get_lists = true)
-    nk = length(res.kept_list)
-    keep_rank, tail = _tail_rank(
-        res.kept_list,
-        weight,
-        allowance,
-        min(nk, room);
-        base = _sq_weight(res.trunc_list),
-    )
+    # Test A's rank, decided inside the one SVD (`rank_rule`: the result is that of a second SVD
+    # at `Nkeep = keep_rank`); at least one value is assembled, unused when the rank is 0.
+    rank_and_tail = Ref((0, 0.0))
+    function tail_rule(kept_list, trunc_list)
+        rank_and_tail[] = _tail_rank(
+            kept_list,
+            weight,
+            allowance,
+            min(length(kept_list), room);
+            base = _sq_weight(trunc_list),
+        )
+        return max(first(rank_and_tail[]), 1)
+    end
+    res = svd(residual, legs, _TAG_K, _TAG_KR; cutoff = cut, rank_rule = tail_rule)
+    keep_rank, tail = rank_and_tail[]
     fits = tail <= allowance
     keep_rank == 0 && return (frame, 0, fits)
-    keep_rank < nk && (res = svd(residual, legs, _TAG_K, _TAG_KR; Nkeep = keep_rank, cutoff = cut))
     # A right frame carries its bond leg first, so the SVD's new leg moves to the front.
     new_block =
         side === :left ? _reortho_left(frame, TLArray(res.U)) :

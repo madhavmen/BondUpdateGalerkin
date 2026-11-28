@@ -57,15 +57,26 @@ fits the absolute allowance `share_of(total_weight)` (`total_weight` = this tens
 weight), never more than `maxdim`. `capped` reports that `maxdim`, not the allowance, set the rank.
 """
 function _budget_svd(tensor, split, maxdim::Int, share_of)
-    res = svd(tensor, split; cutoff = 0.0, Nkeep = maxdim, get_lists = true)
-    share = share_of(_sq_weight(res.kept_list) + _sq_weight(res.trunc_list))
-    nk = length(res.kept_list)
-    # `trunc_list` holds what `maxdim` (and exact zeros) already removed: it is spent.
-    keep_rank, tail = _tail_rank(res.kept_list, 1.0, share, nk; base = _sq_weight(res.trunc_list))
-    capped = tail > share && !isempty(res.trunc_list)
-    keep_rank = max(keep_rank, 1)  # a bond never closes; a zero state has nothing to keep anyway
-    keep_rank < nk && (res = svd(tensor, split; cutoff = 0.0, Nkeep = keep_rank, get_lists = true))
-    return res, capped
+    capped = Ref(false)
+    # The rank, decided inside the one SVD (`rank_rule`: the result, lists included, is that of a
+    # second SVD at `Nkeep = keep_rank`).
+    function budget_rule(kept_list, trunc_list)
+        share = share_of(_sq_weight(kept_list) + _sq_weight(trunc_list))
+        # `trunc_list` holds what `maxdim` (and exact zeros) already removed: it is spent.
+        keep_rank, tail =
+            _tail_rank(kept_list, 1.0, share, length(kept_list); base = _sq_weight(trunc_list))
+        capped[] = tail > share && !isempty(trunc_list)
+        return max(keep_rank, 1)  # a bond never closes; a zero state has nothing to keep anyway
+    end
+    res = svd(
+        tensor,
+        split;
+        cutoff = 0.0,
+        Nkeep = maxdim,
+        get_lists = true,
+        rank_rule = budget_rule,
+    )
+    return res, capped[]
 end
 
 """

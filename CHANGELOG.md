@@ -15,6 +15,13 @@ minor version may change the public API.
   direction (`_append_ranked`): on the stiff 2D heat step (L = 16, nu 1e-2, h 0.1, BUG4) that sum
   was 30% of the run, its allocation and scalar copies ~60% of all self time.
   Test: `test/BUG/Core/TensorNetworks/test_oplus_direct.jl`.
+- One SVD per tail-rule cut: `_extend_frame` (Test A's rank, every local Krylov and closure append)
+  and `_budget_svd` (every bond of the final compression) factorized the tensor, read the rank off
+  the singular-value lists and factorized it again at `Nkeep = rank`. Vendored Telum's `svd` takes
+  `rank_rule`, a function of the kept / truncated lists returning the count, applied between the
+  selection and the assembly of `U`, `S`, `Vd`; the block factorizations do not depend on `Nkeep`
+  and the selection is a stable global sort, so the result is the second SVD's exactly.
+  Test: `test/BUG/Core/TensorNetworks/test_svd_rank_rule.jl`.
 
 ### Changed (numerical behaviour: the default work ceiling follows the order)
 
