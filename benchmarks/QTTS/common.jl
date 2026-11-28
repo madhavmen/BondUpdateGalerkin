@@ -346,14 +346,6 @@ report_field(report, key, default = NaN) =
     hasproperty(report, key) ? getproperty(report, key) : default
 
 """
-    step_evidence(report) -> NamedTuple
-
-The ledger evidence of one `qtt_bug_step!` (NaN / 0 for an arm without it, e.g. TDVP2): the largest
-root-solve residual and the summed root Krylov iterations over the step's stages, the directions
-the DD expansion selected with its largest sampled residual (left or right side), and the frame
-audits: the largest isometry defect of the frame cores and the share of the step input outside them.
-"""
-"""
     basis_stages(basis_log) -> String
 
 Where a BUG step's frame width comes from, per stage of its last basis build: one
@@ -378,6 +370,15 @@ function basis_stages(basis_log)
     )
 end
 
+"""
+    step_evidence(report) -> NamedTuple
+
+The ledger evidence of one `qtt_bug_step!` (NaN / 0 for an arm without it, e.g. TDVP2): the largest
+root-solve residual and the summed root Krylov iterations over the step's stages, the directions
+the DD expansion selected with its largest sampled residual (left or right side), and the frame
+audits: the largest isometry defect of the frame cores and the share of the step input outside them;
+`basis_stages` is where the frame width came from ([`basis_stages`](@ref)).
+"""
 function step_evidence(report)
     stats = report_field(report, :stats, nothing)
     dd = report_field(report, :dd, nothing)
