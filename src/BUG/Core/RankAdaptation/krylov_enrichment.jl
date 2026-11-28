@@ -307,8 +307,10 @@ end
 The candidates of `krylov_candidates = :trajectory`: the principal directions of the local
 solution `V_k c(s)` the chain converged to, over the step and at its end. With the SVD
 `C = W S Q'` of [`_trajectory_snapshots`](@ref)'s matrix (`V_k = basis[1:k]`, `k = size(hessenberg,
-1)`), candidate `j` is `amp s_j V_k w_j`, for every `amp s_j` above `allowance` (the per-direction
-rule the chain's candidates follow). Their direct sum's Gram is `V_k C C' V_k'`: the ranked
+1)`), candidate `j` is `amp s_j V_k w_j`, for every `amp s_j` above `allowance` (a prefilter:
+`_krylov_enrich` then keeps a candidate only if its part outside the frame is above the allowance,
+the per-direction rule the chain's candidates follow). Their direct sum's Gram is `V_k C C' V_k'`:
+the ranked
 selection then keeps the frame directions that hold the trajectory in `L2(0, 1)` and the endpoint,
 each to the allowance, rather than every Krylov vector the polynomial approximation of
 `exp(tau H)` passed through -- on a stiff dissipative step most of those carry decayed modes.
@@ -379,7 +381,7 @@ are already outside it.
 own chains only, `state_seed = true`: a closure frontier keeps `:chain`) runs the same chain with
 the same stop and Tests C/D, but offers the ranked selection the principal directions of the
 local solution it converged to ([`_trajectory_candidates`](@ref)), projected out of the final
-frame, instead of its vectors. `:chain` is bitwise the rule above.
+frame and kept above the allowance, instead of its vectors. `:chain` is bitwise the rule above.
 """
 function _krylov_enrich(
     seed,
@@ -482,6 +484,10 @@ function _krylov_enrich(
         pool =
             frame === start_frame && !trajectory ? candidates :
             [TLArray(perp(frame, candidate)) for candidate in candidates]
+        # a trajectory direction joins only through its part outside the frame, and only above
+        # the allowance -- the chain's per-direction rule (`eta > allow`); a frame that already
+        # spans the local space leaves none
+        trajectory && filter!(residual -> norm(residual) > allow, pool)
         frame, ranked_added, fits = _append_ranked(frame, pool, side, alloc.krylov_rank, workcap)
         # `added` and `added_d` hold only the in-chain CBE's directions so far
         added += ranked_added

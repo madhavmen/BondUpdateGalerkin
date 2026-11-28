@@ -14,7 +14,9 @@ minor version may change the public API.
   16, nu 1e-2 / 1e-3, h 0.1-0.5, per-stage frame attribution `basis_stages`): the half-sweep local
   Krylov adds 290-613 directions per step, frames 108-256 against chi 19-33; CBE and the closure
   frontiers add little. A dense two-mode model of the same step gave 2.5-4.5x narrower frames at
-  errors within `tol_basis`. Not yet graded on the QTT step. Refused with `krylov_cbe_forward` and
+  errors within `tol_basis`. On a stiff QTT heat step under the default ceiling (L = 10, nu 0.05,
+  h 0.5, order 2, where the ceiling binds) the ranked chain's vectors gave a relative error of 0.36,
+  the trajectory's 6.9e-4. Not yet graded at L = 16. Refused with `krylov_cbe_forward` and
   without a ranked stage; closure frontiers keep `:chain`. The recurrences also return their
   Hessenberg. Test: `test_krylov_trajectory.jl`.
 

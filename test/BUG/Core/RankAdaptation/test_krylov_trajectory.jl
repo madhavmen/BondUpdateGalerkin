@@ -11,7 +11,8 @@
 #   - the knob: default `:chain`, validated, refused without a ranked stage or with the fed-forward
 #     CBE; on the U(1) XX chain `:chain` is bitwise the default step and `:trajectory` as accurate
 #     as the ranked chain test's bound; on a stiff no-symmetry QTT heat step it is accurate against
-#     the exact solution with frames no wider than the chain's.
+#     the exact solution with frames no wider than the chain's (ceiling 6), and under the default
+#     ceiling, which binds there, no less accurate than the chain's vectors.
 # Seconds.
 
 using Test, LinearAlgebra, Random
@@ -42,7 +43,8 @@ end
 function closed_form_gram(generator, seed, tau; relative::Bool)
     modes = eigen(Hermitian(generator))
     amplitudes = modes.vectors' * seed
-    exponents = tau .* modes.values .+ conj.(tau .* modes.values)'
+    # `transpose`, not `'`: the adjoint would conjugate the row back
+    exponents = tau .* modes.values .+ transpose(conj.(tau .* modes.values))
     integrals = map(exponents) do exponent
         abs(exponent) < 1e-14 ? one(exponent) : expm1(exponent) / exponent
     end
@@ -111,11 +113,16 @@ accept_all = (_, _, _) -> true
         candidate_gram = sum(candidate * candidate' for candidate in candidates)
         @test norm(candidate_gram - amplitude^2 * basis * (snapshots * snapshots') * basis') <=
               1e-12
-        norms = norm.(candidates)
-        @test issorted(norms; rev = true)
+        # candidate j is amp s_j V_k w_j, s_j the snapshots' singular values (descending); the
+        # norms match to the semi-orthogonality of the Lanczos basis, so compare above roundoff
+        singular_values = svdvals(snapshots)
         allowance = 1e-6
         kept = _trajectory_candidates(chain.basis, chain.hessenberg, tau, amplitude, allowance)
-        @test length(kept) == count(>(allowance), norms)
+        @test length(kept) == count(>(allowance), amplitude .* singular_values)
+        @test all(
+            isapprox(norm(candidate), amplitude * value; rtol = 1e-6) for
+            (candidate, value) in zip(kept, singular_values)
+        )
         @test all(candidate -> norm(candidate) > allowance, kept)
         @test isempty(_trajectory_candidates(Any[], zeros(ComplexF64, 0, 0), tau, 1.0, 0.0))
     end
@@ -257,7 +264,8 @@ accept_all = (_, _, _) -> true
         start_field = qtt_values(initial, grid)
         exact = propagator * start_field * transpose(propagator)
         tol_basis = 1e-6
-        function heat_step(candidates)
+        # (relative error, widest frame of the basis build over every bond and stage)
+        function heat_step(candidates; ceiling = nothing)
             psi = qtt_mps(initial)
             report = qtt_bug_step!(
                 psi,
@@ -271,16 +279,28 @@ accept_all = (_, _, _) -> true
                 tol_trunc = 1e-10,
                 expansion = DDQRExpansion(mode = :rank_adaptive, krylov_candidates = candidates),
                 krylov_rank_tol = qtt_step_tolerance(tol_basis, step_size, order),
+                bond_ceiling_factor = ceiling,
             )
             relative_error = norm(qtt_values(qtt_cores(psi), grid) - exact) / norm(exact)
-            return (error = relative_error, width = maximum(report.frame_width))
+            widest = maximum(entry.width for entry in report.basis_log.bond_log)
+            return (error = relative_error, width = widest)
         end
-        chain = heat_step(:chain)
-        trajectory = heat_step(:trajectory)
+        # a ceiling that does not bind (the heat campaign's factor 6): both accurate, the
+        # trajectory's frames no wider
+        chain = heat_step(:chain; ceiling = 6)
+        trajectory = heat_step(:trajectory; ceiling = 6)
         chain_error, trajectory_error = chain.error, trajectory.error
         chain_width, trajectory_width = chain.width, trajectory.width
-        @info "QTT heat order 2" chain_error trajectory_error chain_width trajectory_width
+        @info "QTT heat, ceiling 6" chain_error trajectory_error chain_width trajectory_width
         @test trajectory.width <= chain.width
         @test trajectory.error <= 2 * chain.error + tol_basis
+        # the default ceiling (1.2 at order 2) binds on this stiff step: ranking the chain's
+        # vectors keeps the wrong directions under the cap (measured error 0.36 against 6.9e-4
+        # for the trajectory's, root frames 5 x 5 both)
+        capped_chain = heat_step(:chain)
+        capped_trajectory = heat_step(:trajectory)
+        capped_chain_error, capped_trajectory_error = capped_chain.error, capped_trajectory.error
+        @info "QTT heat order 2, default ceiling" capped_chain_error capped_trajectory_error
+        @test capped_trajectory.error <= capped_chain.error
     end
 end
