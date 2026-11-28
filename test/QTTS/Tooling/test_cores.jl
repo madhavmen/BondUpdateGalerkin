@@ -5,6 +5,7 @@
 
 using Test, LinearAlgebra
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QTTS
+import BondUpdateGalerkin.QTTS: _tc
 
 include(joinpath(@__DIR__, "..", "..", "common", "qtt_fixtures.jl"))
 
@@ -94,7 +95,7 @@ end
     # the explicitly permuted operands either way, and never share memory with an input
     first_tensor = randn(ComplexF64, 3, 4, 5)
     second_tensor = randn(ComplexF64, 5, 2, 6)
-    in_place = BondUpdateGalerkin.QTTS._tc(first_tensor, (3,), second_tensor, (1,))
+    in_place = _tc(first_tensor, (3,), second_tensor, (1,))
     reference = reshape(
         reshape(first_tensor, 12, 5) * reshape(second_tensor, 5, 12),
         3,
@@ -105,7 +106,7 @@ end
     @test in_place == reference
     moved = permutedims(first_tensor, (2, 3, 1))
     other = randn(ComplexF64, 2, 3)
-    @test BondUpdateGalerkin.QTTS._tc(first_tensor, (1,), other, (2,)) ≈
+    @test _tc(first_tensor, (1,), other, (2,)) ≈
           reshape(reshape(moved, 20, 3) * transpose(other), 4, 5, 2)
     copy_before = copy(first_tensor)
     in_place .= 0
