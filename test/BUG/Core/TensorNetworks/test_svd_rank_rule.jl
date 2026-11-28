@@ -82,3 +82,4 @@ same_factor(first_factor, second_factor) =
         rank_rule = (kept_list, trunc_list) -> 1,
     )
 end
+set_symmetry!(:U1)                           # the mode is global: leave the suite's default

@@ -30,6 +30,12 @@ minor version may change the public API.
   are one (`alpha` by linearity). The same arithmetic reordered: equal to rounding. Stiff 2D heat
   (BUG2, nu 1e-2, h 0.1): allocation was 40% of the samples, the pairwise sums 23%, the
   chain's correction alone 9%. Test: `test_krylov.jl`.
+- `tensor_inner` without a contraction: for two concrete tensors without w-matrices (U(1), no
+  symmetry) the inner product is the block-by-block `dot` of their payloads
+  (`Telum._dot_aligned`, the RMT-only formula Telum's `norm` uses); the general contraction
+  permuted a copy of the bra for every Gram-Schmidt coefficient (13% of the stiff heat BUG4
+  profile; Telum's permute 12% of all self time). Anything else (SU(2), a permuted or conjugated
+  view) still contracts. Test: `test_krylov.jl` (against the contraction, U(1) and none).
 
 ### Changed (numerical behaviour: the default work ceiling follows the order)
 

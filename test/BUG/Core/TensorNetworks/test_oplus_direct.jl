@@ -45,3 +45,4 @@ sorted_spaces(tensor) = [sort(collect(Telum.spaces(tensor)[leg]); by = string) f
         @test norm(TLArray(TLArray(oplus(summands, (3,))) - padded)) == 0
     end
 end
+set_symmetry!(:U1)                           # the mode is global: leave the suite's default

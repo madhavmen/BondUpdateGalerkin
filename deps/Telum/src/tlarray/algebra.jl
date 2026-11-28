@@ -115,3 +115,39 @@ end
 
 Base.conj(q::AbstractTLArray) = _view_conj(q)
 Base.adjoint(q::AbstractTLArray) = conj(q)
+
+"""
+    _dot_aligned(bra, ket) -> Number or nothing
+
+`<bra|ket>`, the full contraction of `conj(bra)` with `ket` leg by leg, summed block by block as
+`conj(scale_bra) scale_ket dot(rmt_bra, rmt_ket)` without forming the contraction (the
+RMT-only formula `norm` uses). Applies when both are concrete `TLArray`s without stored
+w-matrices (abelian charges or none) with identity leg permutations, no deferred conjugation,
+the same leg directions and dense blocks; blocks pair by q-label tuple, and a block in only one
+of them contributes zero (as does an undefined sector, a known zero in an eager tensor).
+Returns `nothing` otherwise, for the caller's contraction.
+"""
+function _dot_aligned(bra::TLArray{TB, QD, N, RD, QT, PS, 0},
+                      ket::TLArray{TK, QD, N, RD, QT, PS, 0}) where {TB, TK, QD, N, RD, QT, PS}
+    identity_perm = ntuple(identity, Val(QD))
+    (stored_perm(bra) == identity_perm && stored_perm(ket) == identity_perm) || return nothing
+    (stored_conj(bra) || stored_conj(ket)) && return nothing
+    for leg in 1:QD
+        stored_inds(bra)[leg].dir == stored_inds(ket)[leg].dir || return nothing
+    end
+    ket_qlabels = stored_qlabels(ket)
+    total = zero(promote_type(TB, TK))
+    for (bra_slot, key) in enumerate(stored_qlabels(bra))
+        (bra.iszero[bra_slot] || !bra.isdefined[bra_slot]) && continue
+        # the same slot when both list their sectors in one order, else a search
+        ket_slot = bra_slot <= length(ket_qlabels) && ket_qlabels[bra_slot] == key ? bra_slot :
+                   findfirst(==(key), ket_qlabels)
+        (ket_slot === nothing || ket.iszero[ket_slot] || !ket.isdefined[ket_slot]) && continue
+        bra_block, ket_block = bra.RMTs[bra_slot], ket.RMTs[ket_slot]
+        (bra_block isa Array && ket_block isa Array) || return nothing
+        size(bra_block) == size(ket_block) || return nothing
+        total += dot(bra_block, ket_block)
+    end
+    return conj(stored_scale(bra)) * stored_scale(ket) * total
+end
+_dot_aligned(bra, ket) = nothing

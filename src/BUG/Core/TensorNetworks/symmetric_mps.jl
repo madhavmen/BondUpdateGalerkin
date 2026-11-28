@@ -81,6 +81,10 @@ reachable -- e.g. `<v|H|v>` for a purely off-diagonal (pure XX flip-flop) `H` on
 product state -- and must not need a diagonal regulariser.
 """
 function tensor_inner(bra_tensor, ket_tensor)
+    # Two concrete tensors without w-matrices (U(1), none): the block-by-block dot, no
+    # contraction (no permuted copy of the bra); anything else contracts.
+    aligned = Telum._dot_aligned(bra_tensor, ket_tensor)
+    aligned === nothing || return ComplexF64(aligned)
     leg_count = length(Telum.inds(bra_tensor))
     # Pair every leg with its namesake: the result is a rank-0 tensor.
     legs = ntuple(identity, leg_count)

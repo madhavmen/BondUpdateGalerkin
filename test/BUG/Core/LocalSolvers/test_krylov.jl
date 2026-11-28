@@ -247,6 +247,42 @@ end
     end
 end
 
+@testset "tensor_inner: the block dot equals the contraction" begin
+    # Telum._dot_aligned (concrete tensors, no w-matrices) against the full contraction of
+    # `conj(bra)` with `ket` it replaces, at U(1) and no symmetry; a conjugated view contracts
+    contracted(bra, ket) = begin
+        legs = ntuple(identity, length(Telum.inds(bra)))
+        product = contract(bra', legs, ket, legs)
+        length(product) == 0 ? 0.0 + 0.0im : ComplexF64(product[])
+    end
+    for symmetry in (:U1, :none)
+        set_symmetry!(symmetry)
+        state = mps_sum(domain_wall_state(4), neel_state(4))
+        canonical!(state, 2)
+        frame = bond_frame(state, 2)
+        first_vector = TLArray(frame.U0 * frame.S0)
+        second_vector =
+            TLArray(diag_apply(sector -> 0.7 - 0.3im + hash(sector) % 4)(first_vector))
+        materialised = (
+            (first_vector, second_vector),
+            (TLArray((0.2 + 1.1im) * first_vector), second_vector),
+            (second_vector, TLArray((-0.4im) * second_vector)),
+        )
+        for (bra, ket) in materialised
+            @test Telum._dot_aligned(bra, ket) !== nothing
+        end
+        # and an unmaterialised scaled view, whichever path it takes
+        for (bra, ket) in (materialised..., ((1.5 - 0.5im) * first_vector, second_vector))
+            reference = contracted(bra, ket)
+            @test abs(tensor_inner(bra, ket) - reference) <= 1e-13 * max(abs(reference), 1.0)
+        end
+        conjugated = conj(first_vector)
+        @test Telum._dot_aligned(conjugated, second_vector) === nothing
+        @test tensor_inner(conjugated, second_vector) == contracted(conjugated, second_vector)
+    end
+    set_symmetry!(:U1)                       # the mode is global: leave the suite's default
+end
+
 @testset "root stability functions: A-stability, L-stability, classical order" begin
     # the negative real axis from -1e-3 to -1e8; `-10.0 .^ x` would raise the literal -10.0
     zs = vcat(-(10.0 .^ range(-3, 8; length = 60)), 0.0)
