@@ -174,13 +174,14 @@ write_row(io, fields) = (println(io, join(format_field.(fields), ",")); flush(io
 is_sample_step(step, step_count) = step == 1 || step % SAMPLE_EVERY == 0 || step == step_count
 
 """
-The closure log of one step, one `degree:seconds:added:width:n_h1:n_probes:capped:met` entry per
-sweep; `capped` (0/1) is an enrichment of that sweep stopped at the work ceiling.
+The closure log of one step, one
+`degree:seconds:added:width:n_h1:n_probes:capped:met:t_measure:t_enrich:t_carry` entry per sweep;
+`capped` (0/1) is an enrichment of that sweep stopped at the work ceiling, the last three its split.
 """
 frontier_summary(ledger) = join(
     (
         @sprintf(
-            "%d:%.4f:%d:%d:%d:%d:%d:%d",
+            "%d:%.4f:%d:%d:%d:%d:%d:%d:%.4f:%.4f:%.4f",
             entry.frontier,
             entry.t,
             entry.added,
@@ -188,7 +189,10 @@ frontier_summary(ledger) = join(
             get(entry, :n_h1, 0),
             get(entry, :n_probes, 0),
             get(entry, :capped, false),
-            get(entry, :met, true)
+            get(entry, :met, true),
+            get(entry, :t_measure, NaN),
+            get(entry, :t_enrich, NaN),
+            get(entry, :t_carry, NaN)
         ) for entry in ledger.closure_log
     ),
     ";",

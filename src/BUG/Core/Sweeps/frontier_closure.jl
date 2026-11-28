@@ -203,6 +203,11 @@ function _frontier_sweep!(
             zero = false,
             capped = enrich && lg.workcap_reached,
             t = (time_ns() - start_time) / 1e9,
+            # seconds of both halves (summed, so concurrent halves count twice): the per-bond leak
+            # measurement, the enrichment (CBE + Krylov) and the frame carry (polar, pushes)
+            t_measure = rl.seconds[1] + rr.seconds[1],
+            t_enrich = rl.seconds[2] + rr.seconds[2],
+            t_carry = rl.seconds[3] + rr.seconds[3],
         ),
     )
     # `capped`: an enrichment of this sweep stopped at the work ceiling (`_closure_loop!`).

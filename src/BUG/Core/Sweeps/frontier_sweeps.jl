@@ -95,7 +95,10 @@ function _frontier_left(
     leak, sleak = zeros(root_link), zeros(root_link)
     added, newsec, nskip, nh2 = 0, 0, 0, 0
     nh1 = Ref(0)
+    # seconds: the leak measurement, the enrichment (CBE + Krylov), the frame carry (polar, pushes)
+    seconds = zeros(3)
     for bond = 1:root_link
+        clock = time_ns()
         enrich || (lch = chain[bond])
         old_frame = _check_frame(
             Pm === nothing ? fr.left_frames[bond] : contract(Pm, (2,), fr.left_frames[bond], (1,)),
@@ -128,6 +131,7 @@ function _frontier_left(
             site_core, leak[bond], two_site_calls, sleak[bond] = pre[bond]
         end
         nh2 += two_site_calls
+        clock = _lap!(seconds, 1, clock)
         bl = AdaptiveLedger()
         quiet = indicator(alloc, leak[bond]) <= alloc.per_bond
         nrec, rclosed, rov, rdef = 0, false, 0.0, 0.0
@@ -158,6 +162,7 @@ function _frontier_left(
             nskip += 1
             old_frame
         end
+        clock = _lap!(seconds, 2, clock)
         Wn[bond] =
             enrich ? _polar_frame(TLArray(setitag(Wi, 3, _tagWg(bond, gen))), :left) : old_frame
         _check_frame(Wn[bond], :left, "frontier Wn[$bond] (gen $gen)")
@@ -181,6 +186,7 @@ function _frontier_left(
         lchs[bond] = lch
         bond == root_link && (lenv = lch)
         enrich && bond < root_link && (lch = push_left_channels(lch, mpo, Wn[bond], bond))
+        _lap!(seconds, 3, clock)
     end
     return (
         frames = Wn,
@@ -194,7 +200,15 @@ function _frontier_left(
         skipped = nskip,
         n_h2 = nh2,
         n_h1 = nh1[],
+        seconds = seconds,
     )
+end
+
+"Add the seconds since `clock` to `seconds[slot]`; returns the new clock."
+function _lap!(seconds::Vector{Float64}, slot::Int, clock::UInt64)
+    now = time_ns()
+    seconds[slot] += (now - clock) / 1e9
+    return now
 end
 
 "Row mirror of [`_frontier_left`](@ref): grows `fr.right_frames[L-1..c]`; returns the same NamedTuple."
@@ -250,7 +264,9 @@ function _frontier_right(
     leak, sleak = zeros(site_count - 1), zeros(site_count - 1)
     added, newsec, nskip, nh2 = 0, 0, 0, 0
     nh1 = Ref(0)
+    seconds = zeros(3)                           # as in `_frontier_left`
     for bond = (site_count-1):-1:root_link
+        clock = time_ns()
         enrich || (rch = chain[bond])
         old_frame = _check_frame(
             Pm === nothing ? fr.right_frames[bond] :
@@ -284,6 +300,7 @@ function _frontier_right(
             site_core, leak[bond], two_site_calls, sleak[bond] = pre[bond]
         end
         nh2 += two_site_calls
+        clock = _lap!(seconds, 1, clock)
         bl = AdaptiveLedger()
         quiet = indicator(alloc, leak[bond]) <= alloc.per_bond
         nrec, rclosed, rov, rdef = 0, false, 0.0, 0.0
@@ -314,6 +331,7 @@ function _frontier_right(
             nskip += 1
             old_frame
         end
+        clock = _lap!(seconds, 2, clock)
         Zn[bond] =
             enrich ? _polar_frame(TLArray(setitag(Zj, 1, _tagZg(bond, gen))), :right) : old_frame
         _check_frame(Zn[bond], :right, "frontier Zn[$bond] (gen $gen)")
@@ -337,6 +355,7 @@ function _frontier_right(
         rchs[bond] = rch
         bond == root_link && (renv = rch)
         enrich && bond > root_link && (rch = push_right_channels(rch, mpo, Zn[bond], bond + 1))
+        _lap!(seconds, 3, clock)
     end
     return (
         frames = Zn,
@@ -350,5 +369,6 @@ function _frontier_right(
         skipped = nskip,
         n_h2 = nh2,
         n_h1 = nh1[],
+        seconds = seconds,
     )
 end
