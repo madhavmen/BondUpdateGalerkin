@@ -2,10 +2,12 @@
 #   - `DDQRExpansion()` is the single-sketch `:rank_tail` selection with 8 columns and
 #     `krylov_mode = :auto`;
 #   - `resolve_krylov_recurrence`: `:auto` is Lanczos on a Hermitian step and Arnoldi otherwise, an
-#     explicit recurrence is kept, an unknown one refused; an unresolved `:auto` runs Arnoldi;
+#     explicit recurrence is kept, an unknown one refused; an unresolved `:auto` runs Arnoldi; the
+#     stopping weight defaults to `:unit`, and `:propagated` is refused with the fed-forward CBE;
 #   - `_krylov_stop`, the stopping rule both recurrences share (adaptive and fixed depth);
 #   - the defaults reach the step: a default step is bitwise the explicit-Lanczos step, with
-#     `hermitian = false` bitwise the explicit-Arnoldi step, and every frame stays within the default
+#     `hermitian = false` bitwise the explicit-Arnoldi step, `krylov_weight = :propagated` bitwise
+#     the default on this unitary step (both recurrences), and every frame stays within the default
 #     per-bond ceiling `ceil(1.2 d D_b)`.
 # U(1) XX chain, L = 8; seconds.
 
@@ -24,6 +26,8 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         @test default_policy.krylov_mode === :auto
         @test default_policy.krylov_fixed_depth == 0          # the adaptive stop
         @test krylov_controls(default_policy).recurrence === :arnoldi   # unresolved: any generator
+        @test default_policy.krylov_weight === :unit          # the bound, not the estimate
+        @test krylov_controls(default_policy).weight_rule === :unit
     end
 
     @testset "resolve_krylov_recurrence" begin
@@ -38,6 +42,19 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
             DDQRExpansion(krylov_mode = :gmres),
             true,
         )
+        @test_throws ArgumentError resolve_krylov_recurrence(
+            DDQRExpansion(krylov_weight = :damped),
+            true,
+        )
+        # the deferred score of :propagated and a chain whose space grows do not mix
+        forwarded = DDQRExpansion(
+            krylov_weight = :propagated,
+            krylov_cbe = true,
+            krylov_cbe_forward = true,
+        )
+        @test_throws ArgumentError resolve_krylov_recurrence(forwarded, true)
+        propagated_policy = DDQRExpansion(krylov_weight = :propagated)
+        @test resolve_krylov_recurrence(propagated_policy, true).krylov_weight === :propagated
     end
 
     @testset "_krylov_stop" begin
@@ -80,6 +97,15 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
             one_step(hermitian = false, expansion = DDQRExpansion(krylov_mode = :arnoldi))
         @test norm(
             dense_state(non_hermitian_default.state) - dense_state(non_hermitian_arnoldi.state),
+        ) == 0
+        # XX is unitary: krylov_weight = :propagated takes the unit branch everywhere (Lanczos and
+        # Arnoldi), so the step is bitwise the default one
+        propagated_step = one_step(expansion = DDQRExpansion(krylov_weight = :propagated))
+        @test norm(dense_state(default_step.state) - dense_state(propagated_step.state)) == 0
+        propagated_arnoldi =
+            one_step(hermitian = false, expansion = DDQRExpansion(krylov_weight = :propagated))
+        @test norm(
+            dense_state(non_hermitian_default.state) - dense_state(propagated_arnoldi.state),
         ) == 0
         # the default per-bond ceiling: every frame within min(ceil(1.2 d D_b), d*maxdim)
         ceilings = bond_work_ceilings(bond_dims(start_state), site_dim, 128; factor = 1.2)

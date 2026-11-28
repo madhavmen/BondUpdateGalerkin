@@ -6,6 +6,44 @@
 "The local recurrences `_krylov_basis` runs; `:auto` is resolved by `cbe_bug_step!` from `hermitian`."
 const KRYLOV_RECURRENCES = (:lanczos, :arnoldi)
 
+"The local stopping weights (`DDQRExpansion(krylov_weight)`, `_kry_weight`); `:unit` is default."
+const KRYLOV_WEIGHTS = (:unit, :propagated)
+
+"""
+Whether the newest direction `v_{k+1}` of a chain waits one step for its weight: under
+`weight_rule = :propagated` while `tau H_k` is not skew-Hermitian (`_kry_weight`'s propagated
+estimate needs `H_{k+1}`). A unitary step is scored at once, exactly as under `:unit`.
+"""
+_defers_weight(weight_rule::Symbol, Hm::Matrix{ComplexF64}, krylov_step::Int, tau::ComplexF64) =
+    weight_rule === :propagated && !_is_skew(tau .* Hm[1:krylov_step, 1:krylov_step])
+
+"""
+    _score_pending_at_depth!(weights, basis, Hm, tau, allowance, score; maxdepth, amp, state_seed,
+                             fixed_depth) -> Union{Bool,Nothing}
+
+The direction `basis[end]` a chain left waiting (`_defers_weight`) when it reached `maxdepth`: its
+`H_{maxdepth+1}` was never formed, so it is scored by the unit weight, which bounds the propagated
+one, and `score` still sees it. Returns `_krylov_stop`'s `closed`, or `nothing` when `score`
+reports the work ceiling (capped).
+"""
+function _score_pending_at_depth!(
+    weights::Vector{Float64},
+    basis,
+    Hm::Matrix{ComplexF64},
+    tau::ComplexF64,
+    allowance::Float64,
+    score;
+    maxdepth::Int,
+    amp::Float64,
+    state_seed::Bool,
+    fixed_depth::Int,
+)
+    weight = amp * _kry_weight(Hm, maxdepth, tau; state_seed = state_seed)
+    push!(weights, weight)
+    score(basis[end], weight, maxdepth == 1) || return nothing
+    return last(_krylov_stop(weight, allowance, maxdepth, fixed_depth))
+end
+
 # The recurrence runs on the local tensors and, for the matrix tests, on plain vectors.
 _kinner(left_vector, right_vector) = tensor_inner(left_vector, right_vector)
 _kinner(left_vector::Vector{<:Number}, right_vector::Vector{<:Number}) =
@@ -38,9 +76,12 @@ function _krylov_basis(
     recurrence::Symbol = :arnoldi,
     fixed_depth::Int = 0,
     rebase = nothing,
+    weight_rule::Symbol = :unit,
 )
     recurrence in KRYLOV_RECURRENCES ||
         throw(ArgumentError("unknown local Krylov recurrence: $recurrence"))
+    weight_rule in KRYLOV_WEIGHTS ||
+        throw(ArgumentError("unknown local Krylov weight: $weight_rule"))
     0 <= fixed_depth <= maxdepth || throw(ArgumentError("fixed_depth must be in 0:maxdepth"))
     seed_norm = norm(seed)
     seed_norm > 0 ||
@@ -59,6 +100,7 @@ function _krylov_basis(
         state_seed = state_seed,
         fixed_depth = fixed_depth,
         rebase = rebase,
+        weight_rule = weight_rule,
     )
     chain = recurrence === :lanczos ? _lanczos_chain : _arnoldi_chain
     return chain(
@@ -71,6 +113,7 @@ function _krylov_basis(
         amp = amp,
         state_seed = state_seed,
         fixed_depth = fixed_depth,
+        weight_rule = weight_rule,
     )
 end
 

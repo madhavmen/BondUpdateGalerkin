@@ -38,7 +38,8 @@
 #      ("1e-4,1e-3,1e-2"), HD_BUG_H (0.1), HD_ARMS ("bug1,bug2,tdvp2"), HD_TDVP_HS
 #      ("0.1,0.05,0.025,0.0125,0.00625"), HD_MAXDIM (128), HD_TOLB (1e-6), HD_TOLT (1e-8), HD_RSVD
 #      ("rank_adaptive"), HD_KRYLOV ("lanczos"), HD_KRYLOV_RANK_RATIO (1.0; 0 = sequential Krylov
-#      selection), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
+#      selection), HD_KRYLOV_WEIGHT ("unit"; "propagated" = the experimental local stopping
+#      weight), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
 #      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_WARMUP (1),
 #      HD_FIELD_TIMES ("" = none).
 
@@ -69,10 +70,14 @@ const TOL_TRUNC = env_float("HD_TOLT", 1e-8)
 const RSVD_MODE = Symbol(env_string("HD_RSVD", "rank_adaptive"))
 const KRYLOV_MODE = Symbol(env_string("HD_KRYLOV", "lanczos"))
 const KRYLOV_RANK_RATIO = env_float("HD_KRYLOV_RANK_RATIO", 1.0)
+# The local Krylov stopping weight (`DDQRExpansion(krylov_weight)`): "unit" (the engine default) or
+# the experimental "propagated" estimate.
+const KRYLOV_WEIGHT = Symbol(env_string("HD_KRYLOV_WEIGHT", "unit"))
 # the selection's acceptance as a share of the bond's sample allowance (DDQRExpansion's defaults)
 const EXPANSION = DDQRExpansion(;
     mode = RSVD_MODE,
     krylov_mode = KRYLOV_MODE,
+    krylov_weight = KRYLOV_WEIGHT,
     acceptance_factor = env_float("HD_ACCEPT", 1.0),
     holdout_width = env_int("HD_HOLDOUT", 4),
     tail_factor = env_float("HD_TAIL", 0.10),
@@ -230,7 +235,10 @@ function run_arm!(step_rows, snapshot_rows, nu, arm, h, exact_fields)
         h = h,
         threads = Threads.nthreads(),
         rsvd = is_bug ? String(RSVD_MODE) : "",
-        krylov = is_bug ? String(KRYLOV_MODE) : "",
+        # the weight is named only off the default, so default tables are unchanged
+        krylov = !is_bug ? "" :
+                 EXPANSION.krylov_weight === :unit ? String(KRYLOV_MODE) :
+                 "$(KRYLOV_MODE)/$(EXPANSION.krylov_weight)",
     )
     last_snapshot = nothing
     for snapshot in SNAPSHOT_TIMES
@@ -335,7 +343,8 @@ println(
     "$TOL_TRUNC, threads $(Threads.nthreads()), arms ",
     join([arm.label for arm in ARMS], ", "),
     RUN_TDVP ? ", TDVP2 steps $TDVP_STEPS" : "",
-    ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE ranked at ",
+    ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE (weight ",
+    "$(EXPANSION.krylov_weight)) ranked at ",
     "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
     "$(EXPANSION.acceptance_factor), holdout $(EXPANSION.holdout_width), tail ",
     "$(EXPANSION.tail_factor), cap selection $(EXPANSION.cap_selection), ceiling factor ",

@@ -299,6 +299,13 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     krylov_mode::Symbol = :auto
     # 0: residual-controlled stop; >0: fixed depth (experimental baseline).
     krylov_fixed_depth::Int = 0
+    # The local Krylov stopping weight (`KRYLOV_WEIGHTS`, `_kry_weight`). :unit bounds the
+    # defect's propagation over the rest of the step by 1 (exact for a unitary propagator).
+    # :propagated replaces that 1, while the local generator is not skew-Hermitian, by the
+    # Krylov estimate ||exp((1-s) tau H_{k+1}) e_{k+1}|| (at most 1), each direction scored one
+    # step later; unitary steps keep :unit exactly. Experimental, default off: on a stiff dense
+    # heat Laplacian it is 1.2-80x below the true local error (`_kry_weight`).
+    krylov_weight::Symbol = :unit
     # true: the half-sweeps also run this CBE on every local Krylov direction whose weight exceeds
     # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
     # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
@@ -329,6 +336,7 @@ end
 krylov_controls(policy::DDQRExpansion) = (
     recurrence = policy.krylov_mode === :auto ? :arnoldi : policy.krylov_mode,
     fixed_depth = policy.krylov_fixed_depth,
+    weight_rule = policy.krylov_weight,
 )
 
 expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
@@ -350,6 +358,15 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     )
     _check_krylov_cbe_sketch(policy.krylov_cbe_sketch)
     _check_cap_selection(policy.cap_selection)
+    policy.krylov_weight in KRYLOV_WEIGHTS || throw(
+        ArgumentError(
+            "krylov_weight must be one of $(KRYLOV_WEIGHTS), got $(policy.krylov_weight)",
+        ),
+    )
+    # The deferred score of :propagated and a chain whose space grows while it runs do not mix.
+    policy.krylov_weight === :propagated &&
+        policy.krylov_cbe_forward &&
+        throw(ArgumentError("krylov_weight = :propagated does not combine with krylov_cbe_forward"))
     # The batched CBE runs after the chain, so it has nothing to feed forward.
     policy.krylov_cbe_forward &&
         (!policy.krylov_cbe || policy.krylov_cbe_batch) &&

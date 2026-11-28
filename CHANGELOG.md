@@ -5,6 +5,18 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Added (experimental, default off: no numerical change)
+
+- `DDQRExpansion(krylov_weight = :propagated)`: the local Krylov stopping weight with the
+  defect's propagation over the rest of the step estimated by `||exp((1-s) tau H_{k+1})
+  e_{k+1}||` (at most 1) instead of bounded by 1, each direction scored one step later. Unitary
+  steps take the unit branch, bit for bit (XX). Not adopted: on a dense 1D heat Laplacian
+  (`||tau A||` 80-2000) it falls 1.2-80x below the true local error, so the chain stops early and
+  misses its allowance. The unit weight is 2-12x above the error there, and the true propagation
+  factor would bring it to 1.0-1.1x; the slack is real, but `K_{k+1}` misses the slow modes
+  `v_{k+1}` carries. Refused with `krylov_cbe_forward`. Test: `test_krylov_weights.jl`,
+  `test_krylov_defaults.jl`.
+
 ### Performance (no numerical change)
 
 - Vendored Telum: the vector `oplus` without stored w-matrices (abelian charges, no symmetry) fills

@@ -17,6 +17,9 @@ space into the new one and the operator `apply` on the new one. Every vector is 
 next steps apply the new operator. An isometry keeps the vectors orthonormal, so the full
 orthogonalisation stays exact; the earlier Hessenberg columns are those of the operators they were
 taken with (an inexact Arnoldi relation), which only the weights read.
+
+`weight_rule = :propagated` scores a direction of a non-unitary step one step later, once its
+column completes `H_{k+1}` ([`_defers_weight`](@ref), [`_kry_weight`](@ref)); no `rebase` then.
 """
 function _arnoldi_chain(
     unit_seed,
@@ -29,9 +32,14 @@ function _arnoldi_chain(
     state_seed::Bool = true,
     fixed_depth::Int = 0,
     rebase = nothing,
+    weight_rule::Symbol = :unit,
 )
+    weight_rule === :propagated &&
+        rebase !== nothing &&
+        throw(ArgumentError("krylov_weight = :propagated does not combine with a rebasing chain"))
     nh, capped, closed = 0, false, false
     vs, ws = Any[unit_seed], Float64[amp]
+    pending = false                              # the newest direction awaits its weight
     Hm = zeros(ComplexF64, maxdepth + 1, maxdepth + 1)
     for krylov_step = 1:maxdepth
         image = applyH(vs[end])
@@ -50,12 +58,30 @@ function _arnoldi_chain(
             end
             image = _kconc(_minus_combination(image, vs, coefficients))
         end
+        # a deferred direction (`_defers_weight`): v_k, born last step, has H_k complete now
+        if pending
+            pending = false
+            weight =
+                amp * _kry_weight(
+                    Hm,
+                    krylov_step - 1,
+                    tau;
+                    state_seed = state_seed,
+                    propagated = true,
+                )
+            push!(ws, weight)
+            score(vs[krylov_step], weight, krylov_step == 2) || (capped = true; break)
+            stop, closed = _krylov_stop(weight, allowance, krylov_step - 1, fixed_depth)
+            stop && break
+        end
         residual_norm = norm(image)
         # Invariant subspace: nothing further exists.
         _krylov_breakdown(residual_norm, image_norm, _KRY_BREAKDOWN) && (closed = true; break)
         Hm[krylov_step+1, krylov_step] = residual_norm
         new_vector = _kconc((1.0 / residual_norm) * image)
         push!(vs, new_vector)
+        # scored at the next step's column when the propagated weight needs it
+        _defers_weight(weight_rule, Hm, krylov_step, tau) && (pending = true; continue)
         weight = amp * _kry_weight(Hm, krylov_step, tau; state_seed = state_seed)
         push!(ws, weight)
         score(new_vector, weight, krylov_step == 1) || (capped = true; break)
@@ -66,6 +92,23 @@ function _arnoldi_chain(
             vs = Any[change.embed(vector) for vector in vs]
             applyH = change.apply
         end
+    end
+    # the depth bound with a direction still waiting: scored by the unit weight, which caps the
+    # propagated one, so the frame still sees it
+    if pending
+        pending_closed = _score_pending_at_depth!(
+            ws,
+            vs,
+            Hm,
+            tau,
+            allowance,
+            score;
+            maxdepth = maxdepth,
+            amp = amp,
+            state_seed = state_seed,
+            fixed_depth = fixed_depth,
+        )
+        pending_closed === nothing ? (capped = true) : (closed = pending_closed)
     end
     closed || (capped = true)                    # depth bound with weight left
     return (basis = vs, weights = ws, n_h1 = nh, closed = closed, capped = capped)

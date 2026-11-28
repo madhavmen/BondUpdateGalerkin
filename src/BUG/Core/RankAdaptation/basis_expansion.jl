@@ -17,7 +17,7 @@ abstract type BasisExpansion end
 
 # The local Krylov recurrence (`krylov_recurrence.jl`) is orthogonal to the basis-selection policy.
 # A strategy that names none gets full Arnoldi, valid for any generator.
-krylov_controls(::BasisExpansion) = (recurrence = :arnoldi, fixed_depth = 0)
+krylov_controls(::BasisExpansion) = (recurrence = :arnoldi, fixed_depth = 0, weight_rule = :unit)
 
 """
     resolve_krylov_recurrence(strategy, hermitian) -> BasisExpansion

@@ -36,7 +36,7 @@ const _KRY_SKEW_TOL = 1e-12
 const _RESIDUAL_MAX_PANELS = 4096
 
 """
-    _kry_weight(Hm, krylov_step, tau; state_seed = true) -> Float64
+    _kry_weight(Hm, krylov_step, tau; state_seed = true, propagated = false) -> Float64
 
 The weight the newest Krylov vector `v_{k+1}` carries in `exp(tau*H) v_1`, from the Arnoldi
 Hessenberg `Hm` after `k = krylov_step` steps, and so the closure test: below the allowance, no
@@ -54,32 +54,77 @@ decayed state, not to the start norm. A closure frontier is not the state: it de
 shifted generator, so dividing by its own growth would inflate its directions by `e^{dbeta h11}`.
 
 The integral is [`_residual_integral`](@ref)'s.
+
+`propagated = true` (`krylov_weight = :propagated`; `Hm` must hold `H_{k+1}`, the next step's
+diagonal and column included): the error is `tau beta_k int_0^1 exp((1-s) tau A) v_{k+1} f(s) ds`,
+and the propagation `||exp((1-s) tau A) v_{k+1}||` that the bound above takes as 1 is estimated by
+`||exp((1-s) tau H_{k+1}) e_{k+1}||`, capped at 1. A skew-Hermitian `tau H_{k+1}` keeps the bound
+1. An estimate, not a bound, and an optimistic one on stiff dissipative steps: `K_{k+1}` misses the
+slow modes `v_{k+1}` carries, so its Galerkin propagation decays too fast. On a dense 1D heat
+Laplacian (`test_krylov_weights.jl`, `||tau A|| = 80..2000`) it falls 1.2-80x below the true error,
+while the true propagation factor would give 1.0-1.1x of it. Hence `:unit` stays the default.
 """
 function _kry_weight(
     Hm::Matrix{ComplexF64},
     krylov_step::Int,
     tau::ComplexF64;
     state_seed::Bool = true,
+    propagated::Bool = false,
 )
     beta = abs(Hm[krylov_step+1, krylov_step])
     beta == 0 && return 0.0
+    # `propagated`: the defect direction v_{k+1} is carried by tau H_{k+1}, which needs its
+    # diagonal (the next step's); a unitary propagator keeps the exact bound 1
+    next_generator = propagated ? tau .* Hm[1:(krylov_step+1), 1:(krylov_step+1)] : nothing
+    next_generator !== nothing && _is_skew(next_generator) && (next_generator = nothing)
     # |f(s)| is the last entry of exp(s tau H_k) e_1; the defect it leaves carries beta_k
     return beta * _residual_integral(
         column -> abs(column[krylov_step]),
         tau .* Hm[1:krylov_step, 1:krylov_step],
         tau;
         state_seed = state_seed,
+        propagation_generator = next_generator,
     )
+end
+
+"Whether `generator` (`tau` times a projected operator) is skew-Hermitian: a unitary propagator."
+_is_skew(generator::AbstractMatrix) =
+    norm(generator + generator') <= _KRY_SKEW_TOL * norm(generator)
+
+"""
+    _log_propagation(shifted, sigma, spacing, intervals) -> Vector{Float64}
+
+`min(0, log ||exp(t (shifted + sigma)) e_last||)` at `t = j spacing`, `j = 0..intervals`: the
+Krylov estimate of how a defect along the newest basis vector `e_last` is carried over time `t`,
+never above the unit bound. `shifted` has its spectrum's largest real part `sigma` removed, so
+nothing overflows; the log adds `t sigma` back.
+"""
+function _log_propagation(shifted::AbstractMatrix, sigma::Real, spacing::Float64, intervals::Int)
+    propagator = exp(spacing .* shifted)
+    column = zeros(ComplexF64, size(shifted, 1))
+    column[end] = 1
+    log_norms = Vector{Float64}(undef, intervals + 1)
+    for node = 0:intervals
+        node > 0 && (column = propagator * column)
+        magnitude = norm(column)
+        log_norms[node+1] =
+            magnitude == 0 ? -Inf : min(0.0, log(magnitude) + node * spacing * sigma)
+    end
+    return log_norms
 end
 # currently exporing different stopping critera for krylov step
 """
-    _residual_integral(defect_norm, generator, tau; state_seed = true) -> Float64
+    _residual_integral(defect_norm, generator, tau; state_seed = true,
+                       propagation_generator = nothing) -> Float64
 
 `|tau| int_0^1 defect_norm(exp(s M) e_1) ds` for `M = generator` (`tau` times a projected
 operator), in the normalisations of [`_kry_weight`](@ref): absolute for a unitary propagator and
 for a closure frontier, relative to the state's own growth `||exp(M) e_1||` for the state's seed.
 `defect_norm` maps the coefficient column `c(s) = exp(s M) e_1` to the norm of the defect it
 leaves, and must be homogeneous of degree one (`defect_norm(a c) = |a| defect_norm(c)`).
+`propagation_generator = M_next` multiplies the integrand by the estimate
+`min(1, ||exp((1-s) M_next) e_last||)` ([`_log_propagation`](@ref)) of how the defect born at `s`
+is carried to the step's end.
 
 Composite Simpson on an even number of intervals with `||M - sigma||_1 / intervals <= 1/4`, so the
 phase is resolved; `sigma` is the largest real part of `M`'s spectrum (0 when unitary), the
@@ -91,11 +136,26 @@ function _residual_integral(
     generator::AbstractMatrix,
     tau::ComplexF64;
     state_seed::Bool = true,
+    propagation_generator::Union{Nothing,AbstractMatrix} = nothing,
 )
-    unitary = norm(generator + generator') <= _KRY_SKEW_TOL * norm(generator)
+    unitary = _is_skew(generator)
     sigma = unitary ? 0.0 : maximum(real, eigvals(generator))
     shifted = generator - sigma * I
     intervals = 2 * clamp(ceil(Int, 2 * opnorm(shifted, 1)), 8, _RESIDUAL_MAX_PANELS)
+    # `propagation_generator` (`krylov_weight = :propagated`): the defect born at `s` is carried
+    # to the end of the step by the Krylov estimate ||exp((1 - s) M_next) e_last|| (at most 1)
+    # instead of by the bound 1; the panels then resolve both generators
+    log_propagation = nothing
+    if propagation_generator !== nothing
+        next_sigma = maximum(real, eigvals(propagation_generator))
+        next_shifted = propagation_generator - next_sigma * I
+        intervals = max(
+            intervals,
+            2 * clamp(ceil(Int, 2 * opnorm(next_shifted, 1)), 8, _RESIDUAL_MAX_PANELS),
+        )
+        log_propagation =
+            _log_propagation(next_shifted, next_sigma, 1.0 / intervals, intervals)
+    end
     spacing = 1.0 / intervals
     propagator = exp(spacing .* shifted)
     column = zeros(ComplexF64, size(generator, 1))   # exp(s * shifted) e_1, from s = 0
@@ -109,6 +169,8 @@ function _residual_integral(
         log_terms[node+1] =
             magnitude == 0 ? -Inf :
             log(simpson_weight * spacing / 3 * magnitude) + node * spacing * sigma
+        # carried over the remaining time 1 - s
+        log_propagation === nothing || (log_terms[node+1] += log_propagation[intervals-node+1])
     end
     peak = maximum(log_terms)
     peak == -Inf && return 0.0
@@ -248,6 +310,7 @@ function _krylov_enrich(
     fixed_depth::Int = 0,
     expand_direction = nothing,
     rebase = nothing,
+    weight_rule::Symbol = :unit,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
     perp = side === :left ? perp_component : perp_component_right
@@ -308,6 +371,7 @@ function _krylov_enrich(
         recurrence = recurrence,
         fixed_depth = fixed_depth,
         rebase = rebase,
+        weight_rule = weight_rule,
     )
     capped = kb.capped
     # increase the frame with augmented state
