@@ -25,6 +25,9 @@
 #              HO_MAXDIM=256 HO_SAMPLE_EVERY=5 HO_TDVP2=0|1 HO_PROFILE=0|1
 #              HO_RSVD=rank_adaptive HO_KRYLOV_RANK_RATIO=1 (0 = sequential Krylov selection)
 #              knobs (unset = default): HO_FRONTIER_TOL HO_CEILING_FACTOR
+#              TDVP2 (its own settings, USER 11-16: the two do not share a truncation): HO_TDVP_DTS
+#              (= HO_DTS), HO_TDVP_TRUNC (= HO_TRUNC, the per-cut weight_tol), HO_TDVP_CONV_TOL
+#              (1e-10 = the BUG root tolerance: Lanczos stops when converged; 0 runs all 30 vectors)
 # Writes OUT/steps.csv (one row per arm and step) and, with HO_PROFILE=1, OUT/profile_<arm>.txt.
 
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB, BondUpdateGalerkin.Baselines
@@ -46,6 +49,12 @@ const SAMPLE_EVERY = parse(Int, get(ENV, "HO_SAMPLE_EVERY", "5"))
 const RUN_TDVP2 = get(ENV, "HO_TDVP2", "0") == "1"
 const PROFILE_RUN = get(ENV, "HO_PROFILE", "0") == "1"
 const ROOT_TOL = 1e-10
+# TDVP2's own settings: its step ladder, its per-cut truncation (2(L-1) cuts per step against the
+# BUG's one compression) and its Lanczos convergence test (without it every local exponential runs
+# all maxiter = 30 vectors and the baseline's wall is inflated)
+const TDVP_TIME_STEPS = parse_list(Float64, get(ENV, "HO_TDVP_DTS", get(ENV, "HO_DTS", "0.1")))
+const TDVP_TRUNC_TOL = parse(Float64, get(ENV, "HO_TDVP_TRUNC", string(TRUNC_TOL)))
+const TDVP_CONV_TOL = parse(Float64, get(ENV, "HO_TDVP_CONV_TOL", string(ROOT_TOL)))
 const WARMUP_LENGTH = 8
 const WARMUP_STEPS = 2
 # The study's basis settings (USER 11-28: for every method the RSVD is the adaptive ranked RSVD and
@@ -225,7 +234,14 @@ function run_arm(io, method, order, dt, chain_length, step_count)
                 KNOBS...,
             )
         else
-            @timed tdvp2_step!(psi, hamiltonian, tau; maxdim = MAXDIM, weight_tol = TRUNC_TOL)
+            @timed tdvp2_step!(
+                psi,
+                hamiltonian,
+                tau;
+                maxdim = MAXDIM,
+                weight_tol = TDVP_TRUNC_TOL,
+                conv_tol = TDVP_CONV_TOL,
+            )
         end
         io === nothing && continue
         physical_time = step * dt
@@ -234,6 +250,8 @@ function run_arm(io, method, order, dt, chain_length, step_count)
         exact = sampled ? exact_chi_profile(physical_time, CUT_WEIGHT) : Int[]
         error_now = sampled ? sz_error(psi, physical_time) : NaN
         info = method == "bug" ? timed.value : nothing
+        # TDVP2: its operator applications (two- and one-site) and worst cut weight in their columns
+        tdvp_info = method == "bug" ? nothing : timed.value
         ledger = info === nothing ? nothing : info.ledger
         timers =
             info === nothing ? fill(NaN, 7) :
@@ -247,7 +265,7 @@ function run_arm(io, method, order, dt, chain_length, step_count)
                 ledger.t_closure,
             ]
         counters =
-            info === nothing ? fill(0, 8) :
+            info === nothing ? [tdvp_info.krylov_dims; fill(0, 7)] :
             [
                 info.record.counters.n_one_site,
                 ledger.n_h1_closure,
@@ -280,7 +298,7 @@ function run_arm(io, method, order, dt, chain_length, step_count)
                 counters...,
                 info === nothing ? 0 : info.expanded[info.root],
                 info === nothing ? 0 : info.root_right,
-                ledger === nothing ? NaN : ledger.discarded,
+                ledger === nothing ? tdvp_info.cumulative : ledger.discarded,
                 ledger === nothing ? 0 : ceiling_hits(ledger),
                 ledger === nothing ? "" : frontier_summary(ledger),
                 sampled && info !== nothing ? join(info.expanded, ";") : "",
@@ -324,9 +342,9 @@ mkpath(OUTPUT_DIR)
 # 5 ms sampling: at the 1 ms default the profiled run took 5-10x the timed one (job 18245643)
 PROFILE_RUN && Profile.init(n = 10_000_000, delay = 0.005)
 arms = [("bug", order, dt) for dt in TIME_STEPS for order in ORDERS]
-RUN_TDVP2 && append!(arms, [("tdvp2", 2, dt) for dt in TIME_STEPS])
+RUN_TDVP2 && append!(arms, [("tdvp2", 2, dt) for dt in TDVP_TIME_STEPS])
 @printf(
-    "SETTINGS L=%d T=%.3g tol_basis=%.1e tol_trunc=%.1e maxdim=%d knobs=%s threads=%d profile=%s\n",
+    "SETTINGS L=%d T=%.3g tol_basis=%.1e tol_trunc=%.1e maxdim=%d knobs=%s threads=%d profile=%s tdvp2=%s tdvp_dts=%s tdvp_trunc=%.1e tdvp_conv_tol=%.1e\n",
     CHAIN_LENGTH,
     FINAL_TIME,
     BASIS_TOL,
@@ -334,7 +352,11 @@ RUN_TDVP2 && append!(arms, [("tdvp2", 2, dt) for dt in TIME_STEPS])
     MAXDIM,
     KNOB_LABEL,
     Threads.nthreads(),
-    string(PROFILE_RUN)
+    string(PROFILE_RUN),
+    string(RUN_TDVP2),
+    join(TDVP_TIME_STEPS, ";"),
+    TDVP_TRUNC_TOL,
+    TDVP_CONV_TOL
 )
 open(joinpath(OUTPUT_DIR, "steps.csv"), "w") do io
     println(io, join(HEADER, ","))
