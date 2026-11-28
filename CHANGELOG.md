@@ -14,8 +14,10 @@ minor version may change the public API.
   (`||tau A||` 80-2000) it falls 1.2-80x below the true local error, so the chain stops early and
   misses its allowance. The unit weight is 2-12x above the error there, and the true propagation
   factor would bring it to 1.0-1.1x; the slack is real, but `K_{k+1}` misses the slow modes
-  `v_{k+1}` carries. Refused with `krylov_cbe_forward`. Test: `test_krylov_weights.jl`,
-  `test_krylov_defaults.jl`.
+  `v_{k+1}` carries. On the stiff 2D heat steps (L = 16, BUG2/BUG4, same node) it raised the
+  error 2.7-2.9x at nu 1e-2 (h 0.1) and 1.4-1.5x at nu 1e-3 / 1e-4 (h 0.5), was no faster, and left
+  the frames as wide (up to 243-251 against chi 19). Refused with `krylov_cbe_forward`. Test:
+  `test_krylov_weights.jl`, `test_krylov_defaults.jl`.
 
 ### Performance (no numerical change)
 
@@ -48,6 +50,11 @@ minor version may change the public API.
   permuted a copy of the bra for every Gram-Schmidt coefficient (13% of the stiff heat BUG4
   profile; Telum's permute 12% of all self time). Anything else (SU(2), a permuted or conjugated
   view) still contracts. Test: `test_krylov.jl` (against the contraction, U(1) and none).
+- Measured, the last three together (same node, 1 thread, against the tree before them): stiff 2D
+  heat (L = 16) wall 0.72x / 0.78x (BUG2 / BUG4, nu 1e-2, h 0.1) and 0.78x / 0.82x (nu 1e-3, h 0.5);
+  XX domain wall (L = 20, p 2-4, dt 0.1-0.4) 0.93-1.00x, 0.955x in total. The same chi and frames;
+  the errors agree to 0.6-7% in both directions, the adaptive rank decisions flipping on rounding
+  differences (the same spread as between two nodes).
 
 ### Changed (numerical behaviour: the default work ceiling follows the order)
 
