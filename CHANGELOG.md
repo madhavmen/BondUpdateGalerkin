@@ -5,6 +5,17 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Performance (no numerical change)
+
+- Vendored Telum: the vector `oplus` without stored w-matrices (abelian charges, no symmetry) fills
+  one block per output sector and copies each summand into its slot
+  (`_materialize_vector_oplus_direct`), instead of padding every summand to the full output and
+  adding (`_materialize_vector_oplus_padded`, kept for SU(2)): linear instead of quadratic in the
+  number of summands, the same tensor. The ranked local Krylov stage stacks one block per Krylov
+  direction (`_append_ranked`): on the stiff 2D heat step (L = 16, nu 1e-2, h 0.1, BUG4) that sum
+  was 30% of the run, its allocation and scalar copies ~60% of all self time.
+  Test: `test/BUG/Core/TensorNetworks/test_oplus_direct.jl`.
+
 ### Changed (numerical behaviour: the default work ceiling follows the order)
 
 - `bond_ceiling_factor = nothing` under `work_ceiling_rule = :bond` is

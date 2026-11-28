@@ -363,10 +363,102 @@ end
 Assemble the direct sum of a vector of aligned concrete tensors.
 
 `qs` supplies the summands, and `dims_tuple` selects physical legs whose sector
-dimensions are concatenated. Each summand is padded into the shared output
-spaces and then added. Element type is promoted across all inputs.
+dimensions are concatenated. Element type is promoted across all inputs.
+
+Without stored w-matrices (abelian charges, or no symmetry) every output sector
+block is allocated once and each summand is copied into its slot
+([`_materialize_vector_oplus_direct`](@ref)), linear in the number of summands.
+Otherwise each summand is padded into the shared output spaces and added
+([`_materialize_vector_oplus_padded`](@ref)), which allocates and adds one
+full-size tensor per summand.
 """
 function _materialize_vector_oplus(qs, dims_tuple)
+    ref = _validate_oplus_common(qs)
+    _wmat_tuple_width(productsymm(symm(ref))) == 0 &&
+        return _materialize_vector_oplus_direct(qs, dims_tuple)
+    return _materialize_vector_oplus_padded(qs, dims_tuple)
+end
+
+"""
+    _materialize_vector_oplus_direct(qs, dims_tuple) -> TLArray
+
+The vector direct sum for symmetries without stored w-matrices: one zero block
+per output sector (the union of the summands' sectors, in first-seen order),
+each summand's sector payload copied into its slot on the direct-sum legs. The
+values are those of the padded sum (a summand's entries plus exact zeros), at
+one allocation per output sector instead of one full-size tensor per summand
+(BondUpdateGalerkin's ranked Krylov stacks one block per Krylov direction: the
+padded sum was 30% of a stiff 2D heat step).
+"""
+function _materialize_vector_oplus_direct(qs, dims_tuple)
+    ref = first(qs)
+    result_spaces = _build_vector_oplus_spaces(qs, dims_tuple)
+    QD = length(inds(ref))
+    result_dim_maps = ntuple(leg -> _splist_dim_map(result_spaces[leg]), QD)
+    start_maps = _accumulate_oplus_starts(qs, dims_tuple, QD)
+    T = promote_type((_tlarray_eltype(q) for q in qs)...)
+    dims_set = Set(dims_tuple)
+    blocks = Dict{Any, Any}()
+    order = Any[]
+    for (q, qstarts) in zip(qs, start_maps)
+        _oplus_copy_into!(blocks, order, q, qstarts, dims_set, result_dim_maps, T)
+    end
+    isempty(order) && return _zero_tlarray_with_spaces(symm(ref), inds(ref), result_spaces; T=T)
+    return _oplus_assemble_blocks(ref, blocks, order, result_spaces, T)
+end
+
+"""
+    _oplus_copy_into!(blocks, order, q, qstarts, dims_set, result_dim_maps, T)
+
+Copy every nonzero sector of the summand `q` into its output block, creating
+the zero block (full size on the direct-sum legs `dims_set`) the first time an
+output sector is seen. `qstarts[leg][qlabel]` is this summand's offset there.
+"""
+function _oplus_copy_into!(blocks, order, q::AbstractTLArray{TQ, QD, N, RD, QT}, qstarts,
+                           dims_set, result_dim_maps, ::Type{T}) where {TQ, QD, N, RD, QT, T}
+    materialize(q)
+    for sector_index in sector_slots(q)
+        q.iszero[sector_index] && continue
+        qlabels = ntuple(leg -> sector_qlabel(q, sector_index, leg), Val(QD))::NTuple{QD, QT}
+        rmt, scale = sector_rmt_permuted(q, sector_index, _identity_rmt_perm(Val(RD)))
+        old_sizes = size(rmt)
+        summed(axis) = axis <= QD && axis ∈ dims_set
+        block = get(blocks, qlabels, nothing)
+        if block === nothing
+            new_sizes = ntuple(axis -> summed(axis) ? result_dim_maps[axis][qlabels[axis]] :
+                               old_sizes[axis], Val(RD))
+            block = zeros(T, new_sizes)
+            blocks[qlabels] = block
+            push!(order, qlabels)
+        end
+        slot = ntuple(Val(RD)) do axis
+            summed(axis) || return Colon()
+            start = get(qstarts[axis], qlabels[axis], 1)
+            start:(start + old_sizes[axis] - 1)
+        end
+        view(block, slot...) .= scale .* rmt
+    end
+    return blocks
+end
+
+"The TLArray of the output blocks `blocks[qlabels]`, sectors in `order`, unit w-matrix storage."
+function _oplus_assemble_blocks(ref::AbstractTLArray{TR, QD, N, RD, QT}, blocks, order,
+                                result_spaces, ::Type{T}) where {TR, QD, N, RD, QT, T}
+    qlabels = NTuple{QD, QT}[key for key in order]
+    RMTs = Array{T, RD}[blocks[key] for key in order]
+    wmatdata, wmatinfo = _unit_wmat_storage(productsymm(symm(ref)), length(order))
+    return TLArray(symm(ref), qlabels, wmatdata, wmatinfo, RMTs, inds(ref),
+                   _copy_spaces_tuple(result_spaces))
+end
+
+"""
+    _materialize_vector_oplus_padded(qs, dims_tuple) -> TLArray
+
+The vector direct sum by padding: each summand embedded into the shared output
+spaces ([`_oplus_pad_tlarray`](@ref)) and added. Any symmetry, including stored
+w-matrices; also the reference the direct path is checked against.
+"""
+function _materialize_vector_oplus_padded(qs, dims_tuple)
     ref = _validate_oplus_common(qs)
     result_spaces = _build_vector_oplus_spaces(qs, dims_tuple)
     QD = length(inds(ref))
