@@ -11,10 +11,15 @@ function _tc(A::AbstractArray, ca::Tuple, B::AbstractArray, cb::Tuple)
     rows = prod((size(A, d) for d in free_a); init = 1)
     inner = prod((size(A, d) for d in ca); init = 1)
     M =
-        reshape(permutedims(A, (free_a..., ca...)), rows, inner) *
-        reshape(permutedims(B, (cb..., free_b...)), inner, :)
+        reshape(_permuted(A, (free_a..., ca...)), rows, inner) *
+        reshape(_permuted(B, (cb..., free_b...)), inner, :)
     return reshape(M, (map(d -> size(A, d), free_a)..., map(d -> size(B, d), free_b)...))
 end
+
+# `permutedims` copies even for the identity order; the dense TDVP2 profile spent half its samples
+# allocating (heat, L 16), and most contractions here already have their legs in place.
+_permuted(array::AbstractArray, order::Tuple) =
+    order == ntuple(identity, ndims(array)) ? array : permutedims(array, order)
 
 "Left environment step `(bra, w, ket)` through site cores `Bk` (bra), `Hk`, `Ck` (ket)."
 function _env_left(E, Bk, Hk, Ck)

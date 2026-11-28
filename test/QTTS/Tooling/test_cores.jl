@@ -89,6 +89,29 @@ end
     @test_throws DimensionMismatch qtt_embed(ord3; x = tt_from_samples(fz))
 end
 
+@testset "_tc: contraction with and without the identity permutation" begin
+    # `_permuted` skips the copy when the legs are in place; the result must be the contraction of
+    # the explicitly permuted operands either way, and never share memory with an input
+    first_tensor = randn(ComplexF64, 3, 4, 5)
+    second_tensor = randn(ComplexF64, 5, 2, 6)
+    in_place = BondUpdateGalerkin.QTTS._tc(first_tensor, (3,), second_tensor, (1,))
+    reference = reshape(
+        reshape(first_tensor, 12, 5) * reshape(second_tensor, 5, 12),
+        3,
+        4,
+        2,
+        6,
+    )
+    @test in_place == reference
+    moved = permutedims(first_tensor, (2, 3, 1))
+    other = randn(ComplexF64, 2, 3)
+    @test BondUpdateGalerkin.QTTS._tc(first_tensor, (1,), other, (2,)) ≈
+          reshape(reshape(moved, 20, 3) * transpose(other), 4, 5, 2)
+    copy_before = copy(first_tensor)
+    in_place .= 0
+    @test first_tensor == copy_before
+end
+
 @testset "adapter refuses a symmetric mode" begin
     set_symmetry!(:U1)
     @test_throws ArgumentError qtt_mps(_random_tt(_tt_ranks(4, 2)))

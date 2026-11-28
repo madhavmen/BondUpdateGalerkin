@@ -37,12 +37,17 @@ function _relative_krylov_tail(subdiagonal::Number, dt::Number, propagator::Abst
     return tail / min(answer, 1.0)
 end
 
+"`array` itself when it is already `ComplexF64`, else a `ComplexF64` copy."
+_complex_array(array::AbstractArray{ComplexF64}) = array
+_complex_array(array::AbstractArray) = ComplexF64.(array)
+
 """
     _dense_expv(apply, v, tau; tol = 1e-12, m = 30) -> (w, napply)
 
 `exp(tau A) v` by Arnoldi with the a-posteriori estimate `|h_{m+1,m} [exp(tau H_m)]_{m,1}|`,
 relative to the answer (`_relative_krylov_tail`): the basis stops at the first depth whose
-estimate fits `tol`, and at depth `m` the substep is halved until it does.
+estimate fits `tol`, and at depth `m` the substep is halved until it does. `apply` must return a
+fresh array: a `ComplexF64` image is orthogonalised in place.
 """
 function _dense_expv(apply, v::AbstractArray, tau::Number; tol::Real = 1e-12, m::Int = 30)
     nv = norm(v)
@@ -59,7 +64,8 @@ function _dense_expv(apply, v::AbstractArray, tau::Number; tol::Real = 1e-12, m:
         k = m
         happy = false
         for j = 1:m
-            u = ComplexF64.(apply(Vs[j]))
+            # a ComplexF64 image is used as it is (the Gram-Schmidt below updates it in place)
+            u = _complex_array(apply(Vs[j]))
             nap += 1
             for i = 1:j
                 Hm[i, j] = dot(Vs[i], u)
@@ -87,7 +93,12 @@ function _dense_expv(apply, v::AbstractArray, tau::Number; tol::Real = 1e-12, m:
             E = exp(dt .* Hm[1:k, 1:k])
             err = happy ? 0.0 : _relative_krylov_tail(Hm[k+1, k], dt, E)
             if err <= tol || abs(dt) < 1e-12 * abs(tau)
-                w = beta .* sum(E[i, 1] .* Vs[i] for i = 1:k)
+                # beta * sum_i E[i, 1] V_i, accumulated in place in the same order
+                w = E[1, 1] .* Vs[1]
+                for i = 2:k
+                    w .+= E[i, 1] .* Vs[i]
+                end
+                w .*= beta
                 rem -= dt
                 break
             end
@@ -215,7 +226,15 @@ function qtt_tdvp2_step!(
             (z -> _eff2(left_env, fixed_operator[lo], fixed_operator[hi], right_env, z))
         # the state is mixed-canonical around `x`: <X|H|X> / <X|X> is local
         mu = flow_normalized(fl) ? real(dot(x, app(x))) / max(norm(x)^2, eps()) : 0.0
-        y, k = _dense_expv(z -> fl.pref .* (app(z) .- mu .* z), x, dt; tol = tol_krylov)
+        # `pref (F z - mu z)`, in place on the fresh image; a linear unnormalised flow (heat:
+        # pref 1, mu 0) is `F z` itself, the two broadcasts were two more arrays per application
+        function generator(z)
+            image = app(z)
+            iszero(mu) || (image .-= mu .* z)
+            isone(fl.pref) || (image .*= fl.pref)
+            return image
+        end
+        y, k = _dense_expv(generator, x, dt; tol = tol_krylov)
         nap += k
         return y
     end
@@ -224,7 +243,8 @@ function qtt_tdvp2_step!(
     cut_divisor = _cut_divisor(L, _bug_root_link(L) + 1)
     function cut(Th, keep_left::Bool)
         cl, _, _, cr = size(Th)
-        F = svd(reshape(Th, 2cl, 2cr))
+        # `Th` is not used after its cut: factorise it in place (`svd` would copy it first)
+        F = svd!(reshape(Th, 2cl, 2cr))
         nrm = norm(F.S)
         r = _qtt_rank(F.S, tol_trunc * nrm / cut_divisor, maxdim)
         disc2 += sum(abs2, @view(F.S[(r+1):end]); init = 0.0) / max(nrm^2, eps())
