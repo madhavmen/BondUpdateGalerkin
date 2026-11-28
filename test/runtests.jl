@@ -43,9 +43,11 @@ end
     run_testfile("BUG/Core/RankAdaptation/test_bond_work_ceiling.jl")
     run_testfile("BUG/Core/RankAdaptation/test_local_lanczos.jl")
     run_testfile("BUG/Core/RankAdaptation/test_krylov_defaults.jl")
+    run_testfile("BUG/Core/RankAdaptation/test_krylov_cbe.jl")
     # BUG/Randomised, BUG/TimeEvolution and BUG/ITE; the last compares the moved engine against
     # the frozen b155550 runs
     run_testfile("BUG/Randomised/test_expansion.jl")
+    run_testfile("BUG/Randomised/test_rrqr_tail.jl")
     run_testfile("BUG/ITE/test_schedules.jl")
     run_testfile("BUG/TimeEvolution/test_parallel_half_sweeps.jl")
     run_testfile("BUG/TimeEvolution/test_step_keep_states.jl")

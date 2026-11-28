@@ -1,14 +1,22 @@
 # The Arnoldi recurrence of the local Krylov enrichment (`_krylov_basis`, `krylov_recurrence.jl`):
 # full CGS2 orthogonalisation, valid for any one-site generator. `cbe_bug_step!` uses it when the
-# step is not Hermitian (`hermitian = false`: Lindbladians, non-Hermitian H_eff), and on request.
+# step is not Hermitian (`hermitian = false`: Lindbladians, non-Hermitian H_eff), on request, and
+# whenever the chain's space grows while it runs (`rebase`).
 
 """
-    _arnoldi_chain(unit_seed, applyH, tau, allowance, score; maxdepth, amp, state_seed, fixed_depth)
-        -> (basis, weights, n_h1, closed, capped)
+    _arnoldi_chain(unit_seed, applyH, tau, allowance, score; maxdepth, amp, state_seed, fixed_depth,
+                   rebase) -> (basis, weights, n_h1, closed, capped)
 
 Arnoldi from the unit seed `unit_seed`: each new vector is orthogonalised against EVERY previous
 one (CGS2), weighed by `amp` times its residual integral (`_kry_weight`) and offered to `score`;
 the stop is `_krylov_stop`'s.
+
+`rebase() -> nothing or (embed, apply)`, when given, is asked after every step that does not stop:
+a space grown by `score` (the in-chain CBE fed forward) returns the isometric `embed` of the old
+space into the new one and the operator `apply` on the new one. Every vector is embedded and the
+next steps apply the new operator. An isometry keeps the vectors orthonormal, so the full
+orthogonalisation stays exact; the earlier Hessenberg columns are those of the operators they were
+taken with (an inexact Arnoldi relation), which only the weights read.
 """
 function _arnoldi_chain(
     unit_seed,
@@ -20,6 +28,7 @@ function _arnoldi_chain(
     amp::Float64 = 1.0,
     state_seed::Bool = true,
     fixed_depth::Int = 0,
+    rebase = nothing,
 )
     nh, capped, closed = 0, false, false
     vs, ws = Any[unit_seed], Float64[amp]
@@ -53,6 +62,11 @@ function _arnoldi_chain(
         score(new_vector, weight, krylov_step == 1) || (capped = true; break)
         stop, closed = _krylov_stop(weight, allowance, krylov_step, fixed_depth)
         stop && break
+        change = rebase === nothing ? nothing : rebase()
+        if change !== nothing
+            vs = Any[change.embed(vector) for vector in vs]
+            applyH = change.apply
+        end
     end
     closed || (capped = true)                    # depth bound with weight left
     return (basis = vs, weights = ws, n_h1 = nh, closed = closed, capped = capped)

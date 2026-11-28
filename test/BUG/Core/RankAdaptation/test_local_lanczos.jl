@@ -80,4 +80,55 @@ for n in (8, 16)
     # measured 3.4e-11 (n 8) / 5.5e-11 (n 16); without the estimate the overlaps reach O(1)
     @test norm(basis' * basis - I) <= 1e-8
 end
+# Arnoldi whose space grows while it runs (`rebase`, the in-chain CBE fed forward).
+let small_dim = 12,
+    full_dim = 20,
+    generator_rng = MersenneTwister(7),
+    random_matrix = randn(generator_rng, ComplexF64, full_dim, full_dim),
+    hamiltonian = Matrix(Hermitian((random_matrix + random_matrix') / 2)),
+    small_block = hamiltonian[1:small_dim, 1:small_dim],
+    seed = normalize(randn(generator_rng, ComplexF64, small_dim)),
+    tau = ComplexF64(-0.5im),
+    score = (_, _, _) -> true
+
+    plain = _arnoldi_chain(seed, x -> small_block * x, tau, 1e-10, score; maxdepth = small_dim)
+    # A rebase that never changes anything is the plain chain, vector for vector.
+    unchanged = _arnoldi_chain(
+        seed,
+        x -> small_block * x,
+        tau,
+        1e-10,
+        score;
+        maxdepth = small_dim,
+        rebase = () -> (embed = identity, apply = x -> small_block * x),
+    )
+    @test unchanged.weights == plain.weights
+    @test all(unchanged.basis .== plain.basis)
+    # The space grows from the first 12 coordinates to all 20 after the first step: zero padding is
+    # the isometric embedding, and the full generator acts from then on.
+    grew = Ref(false)
+    padding = zeros(ComplexF64, full_dim - small_dim)
+    function grow_once()
+        grew[] && return nothing
+        grew[] = true
+        return (embed = x -> vcat(x, padding), apply = x -> hamiltonian * x)
+    end
+    grown = _arnoldi_chain(
+        seed,
+        x -> small_block * x,
+        tau,
+        1e-10,
+        score;
+        maxdepth = 8,
+        fixed_depth = 8,
+        rebase = grow_once,
+    )
+    basis = hcat(grown.basis...)
+    @test size(basis) == (full_dim, 9)
+    @test norm(basis' * basis - I) <= 1e-10
+    # the first step is taken in the small space, exactly as the plain chain takes it
+    @test basis[1:small_dim, 1:2] ≈ hcat(plain.basis[1:2]...)
+    @test norm(basis[(small_dim+1):end, 1:2]) == 0
+    @test norm(basis[(small_dim+1):end, 3]) > 1e-3       # the next step reaches the grown space
+end
 println("LOCAL-LANCZOS-OK")

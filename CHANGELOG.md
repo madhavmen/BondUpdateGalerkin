@@ -22,7 +22,17 @@ minor version may change the public API.
 ### Changed (numerical behaviour: XX-tuned defaults of `cbe_bug_step!`)
 
 - `DDQRExpansion()` is `mode = :rank_tail`, `fixed_width = 8` (was `:adaptive`): one 8-column DD
-  sketch, rank bisected on its own tail, no holdout. Accuracy rests on the order-2 closure.
+  sketch, rank from its own tail, no holdout. Accuracy rests on the order-2 closure.
+- `DDQRExpansion(rank_selection = :auto)`: `:rank_tail` reads every rank's tail off one
+  rank-revealing (column-pivoted) QR per charge sector (`:rrqr`) instead of bisecting over SVD ranks
+  (`:svd`, still available; used under SU(2)). The SVD bisection was ~46% of the CBE's time
+  (profile job 17955888).
+- Every other ranked DD pick follows `rank_selection` too, so it is the rank-revealing QR by
+  default instead of an SVD: the candidate ranks of `mode = :rank_adaptive` / `:rank_fast` (one
+  factorisation for all candidates, the strongest pivoted rows across sectors), `:fixed`'s
+  `fixed_rank`, and the `:adaptive` controller's ranked work-ceiling trim. That trim is renamed
+  `cap_selection = :ranked` (was `:svd`); `cap_selection = :svd` is refused. The SVD is
+  `rank_selection = :svd`. `cbe_bug_coupled_step` (`:rank_adaptive`) changes with it.
 - `DDQRExpansion(krylov_mode = :auto)` (was `:arnoldi`): the local K/L and frontier Krylov
   enrichment uses adaptive Lanczos on a Hermitian step and Arnoldi with `hermitian = false`
   (`resolve_krylov_recurrence`).
@@ -54,6 +64,14 @@ minor version may change the public API.
 - `work_ceiling_rule = :bond_strict` and `:frame_root` (`bond_work_ceilings_strict`,
   `bond_frame_root_ceilings`); the transactional coupled DD/Krylov step (`coupled_dd_krylov.jl`).
 - `benchmarks/XXT5`: the large-system RSVD audit (`xx_large_rsvd_audit.jl`) and its analyses.
+- The in-chain CBE (`DDQRExpansion(krylov_cbe = true)`, per direction or batched) now combines
+  with the ranked Krylov rule (`krylov_rank_tol > 0`; was refused): the CBE grows the frame inside
+  the chain, and after it the ranked Krylov directions are selected outside that grown frame.
+- `DDQRExpansion(krylov_cbe = true, krylov_cbe_forward = true)`: the CBE inside the Krylov chain
+  fed forward. Each in-chain CBE also grows the chain's opposite isometry by its partner, and the
+  next Krylov step runs in that grown space (its vectors embedded, its operator rebuilt; Arnoldi),
+  so randomised QR and Krylov steps alternate, each on the other's output. Implies the state
+  CBE's partner. Off by default. `AdaptiveLedger.n_rebase` counts the chains' moves.
 
 ### Changed (numerical behaviour; methods and fixes from BUG-Julia's dissipative and QTT plans)
 

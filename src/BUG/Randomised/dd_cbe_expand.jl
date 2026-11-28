@@ -8,13 +8,20 @@
                   exact, rng, kc) -> CBEExpansion
 
 Grows ONE frame of `frame_pair` at bond `(bond, bond+1)`: `U0` for `side = :left` (K-sweep), `V0`
-for `:right` (L-sweep). The other frame is returned unchanged. Rank comes from the QR; the probe
+for `:right` (L-sweep). The other frame is returned unchanged, unless `opposite_partner = true`
+grows it by the partner of the selected directions ([`_opposite_partner`](@ref)). Rank comes from
+the QR; the probe
 width from [`_dd_controller`](@ref), which widens the probe until an independent holdout of
 `holdout_width` columns finds the rest within the side's share of `tol_basis`. Without an
 allocation (`alloc === nothing`), or for the deterministic reference `exact = true` (the complete
 DD-projected probe), the numerical rank alone stops the search. Retained directions are bounded by
 the local room and the work ceiling; past the ceiling the first sectors in storage order are kept
-(`_trim_total`).
+(`_trim_total`). `mode = :rank_tail` picks its rank by one rank-revealing QR per sector of its one
+sketch (`rank_selection = :rrqr`, [`_rrqr_tail_basis`](@ref)) or by bisecting over its SVD ranks
+(`:svd`); the default `:auto` is `:rrqr`, `:svd` under SU(2) ([`_resolve_rank_selection`](@ref)).
+Every other ranked pick follows `rank_selection` too ([`_ranked_bases`](@ref)): the candidate
+ranks of `:rank_adaptive` / `:rank_fast`, `:fixed`'s `fixed_rank` and the controller's
+`cap_selection = :ranked`.
 """
 function dd_cbe_expand(
     frame_pair::BondFrame,
@@ -42,10 +49,14 @@ function dd_cbe_expand(
     rank_initial_width::Int = 4,
     rank_floor::Int = 0,
     tail_factor::Float64 = 0.10,
+    rank_selection::Symbol = :auto,
+    opposite_partner::Bool = false,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
     mode in (:adaptive, :fixed, :rank_adaptive, :rank_fast, :rank_tail) ||
         throw(ArgumentError("unknown DD mode: $mode"))
+    rank_selection in RANK_SELECTIONS ||
+        throw(ArgumentError("rank_selection must be :auto, :rrqr or :svd, got $rank_selection"))
     rank_initial_width >= 1 || throw(ArgumentError("rank_initial_width must be positive"))
     rank_floor >= 0 || throw(ArgumentError("rank_floor must be nonnegative"))
     0 < tail_factor <= 1 || throw(ArgumentError("tail_factor must lie in (0,1]"))
@@ -53,8 +64,7 @@ function dd_cbe_expand(
         fixed_width < 1 &&
         throw(ArgumentError("rank_tail requires positive fixed_width"))
     1 <= batch_blocks <= 8 || throw(ArgumentError("batch_blocks must be in 1:8"))
-    cap_selection in (:storage, :svd) ||
-        throw(ArgumentError("cap_selection must be :storage or :svd"))
+    _check_cap_selection(cap_selection)
     mode === :fixed &&
         (fixed_width < 1 || fixed_rank < 1) &&
         throw(ArgumentError("fixed mode requires positive fixed_width and fixed_rank"))
@@ -113,9 +123,10 @@ function dd_cbe_expand(
     select(Om) = (first(_dd_select(frame, sketch(Om), side, kc)), 0.0)
 
     # A separate rank-adaptive controller ranks the small U(1)-resolved DD sketch
-    # by its singular vectors and uses *held-out MPO actions* to choose the MINIMUM
-    # retained rank. The original QR controller only adapts discovery width; it
-    # usually keeps every QR direction in the initial block.
+    # (`_ranked_bases`: the rank-revealing QR, its SVD with `rank_selection = :svd`)
+    # and uses *held-out MPO actions* to choose the MINIMUM retained rank. The
+    # original QR controller only adapts discovery width; it usually keeps every QR
+    # direction in the initial block.
     #
     # Candidate and validation sketches never share Gaussian draws. The first
     # validation can be used to choose k, so a second independent confirmation is
@@ -140,34 +151,15 @@ function dd_cbe_expand(
             norm(Y) <= _CBE_EPS && return (nothing, 0)
             # The full discarded-space matrix is never formed. Reuse this same
             # MPO sketch for EVERY candidate DD rank during binary search.
-            legs = left ? (1, 2) : (2, 3)
             rmax = min(cap, width)
             if rmax < min(rank_floor, cap) && width < maxprobe
                 width = min(maxprobe, 2 * width)
                 continue
             end
-            rank_cache = Dict{Int,Any}()
-            function selected(k)
-                k == 0 && return nothing
-                haskey(rank_cache, k) && return rank_cache[k]
-                fac = svd(
-                    Y,
-                    legs,
-                    _TAG_K,
-                    _TAG_KR;
-                    Nkeep = k,
-                    cutoff = _rank_cut(0.0, Y, norm(Y)),
-                    get_lists = true,
-                )
-                result =
-                    isempty(fac.kept_list) ? nothing :
-                    left ? _reortho_left(frame, TLArray(fac.U)) :
-                    _reortho_right(frame, TLArray(permutedims(fac.U, (3, 1, 2))))
-                rank_cache[k] = result
-                return result
-            end
+            # Every candidate rank from one factorisation of this sketch.
+            selected = _ranked_bases(frame, Y, side, rank_selection, kc)
             # Cache one independent holdout for ALL rank candidates. A minimal
-            # satisfactory k is found by logarithmically many small block SVDs.
+            # satisfactory k is found by logarithmically many holdout tests.
             Ho = draw(holdout_width, nothing)
             Ho === nothing && return (selected(rmax), rmax)
             ledger === nothing || (ledger.n_holdout += leg_dim(Ho, wleg))
@@ -255,31 +247,15 @@ function dd_cbe_expand(
         ledger === nothing || (ledger.n_probes += leg_dim(Om, wleg))
         Y = TLArray(project(sketch(Om)))
         norm(Y) <= _CBE_EPS && return (nothing, 0)
-        legs = left ? (1, 2) : (2, 3)
         rmax = min(cap, leg_dim(Om, wleg))
-        cache = Dict{Int,Any}()
-        function candidate(k)
-            k <= 0 && return nothing
-            haskey(cache, k) && return cache[k]
-            fac = svd(
-                Y,
-                legs,
-                _TAG_K,
-                _TAG_KR;
-                Nkeep = k,
-                cutoff = _rank_cut(0.0, Y, norm(Y)),
-                get_lists = true,
-            )
-            B =
-                isempty(fac.kept_list) ? nothing :
-                left ? _reortho_left(frame, TLArray(fac.U)) :
-                _reortho_right(frame, TLArray(permutedims(fac.U, (3, 1, 2))))
-            cache[k] = B
-            return B
-        end
         # The local DD allocation already divides tol_basis over bonds and
         # sides. Do not replace it with an arbitrary relative threshold.
         limit = tail_factor * alloc.sample
+        # One rank-revealing (column-pivoted) QR per sector reads every rank's tail at once.
+        _resolve_rank_selection(rank_selection) === :rrqr &&
+            return _rrqr_tail_basis(frame, Y, side, limit / alloc.scale, rmax, kc)
+        # `rank_selection = :svd`: bisect over the SVD's ranks on the sketch's own tail.
+        candidate = _ranked_bases(frame, Y, side, :svd, kc)
         metric(k) = begin
             est, _, _ = _sample_residual(candidate(k), project, _ -> Y, _ -> Om, 1, wleg, side)
             indicator(alloc, est)
@@ -313,34 +289,15 @@ function dd_cbe_expand(
             # The fixed-knob comparison is not validated, but its sketch work is real.
             ledger.n_probes += leg_dim(probe, wleg)
         end
-        # A fair fixed-rank RSVD baseline: SVD of the *projected sketch*.
-        # Unlike taking the first QR columns (sector/storage order), this keeps
-        # the most significant sampled singular directions across charge sectors.
+        # A fair fixed-rank RSVD baseline: the `fixed_rank` strongest directions of the
+        # *projected sketch* across charge sectors (`_ranked_bases`), not the first QR
+        # columns in sector/storage order.
         fixed_basis = if probe === nothing
             nothing
         else
             Y = TLArray(project(sketch(probe)))
-            if norm(Y) <= _CBE_EPS
-                nothing
-            else
-                legs = left ? (1, 2) : (2, 3)
-                out = svd(
-                    Y,
-                    legs,
-                    _TAG_K,
-                    _TAG_KR;
-                    Nkeep = min(fixed_rank, cap),
-                    cutoff = _rank_cut(0.0, Y, norm(Y)),
-                    get_lists = true,
-                )
-                if isempty(out.kept_list)
-                    nothing
-                elseif left
-                    _reortho_left(frame, TLArray(out.U))
-                else
-                    _reortho_right(frame, TLArray(permutedims(out.U, (3, 1, 2))))
-                end
-            end
+            norm(Y) <= _CBE_EPS ? nothing :
+            _ranked_bases(frame, Y, side, rank_selection, kc)(min(fixed_rank, cap))
         end
         (fixed_basis, fixed_basis === nothing ? 0 : leg_dim(fixed_basis, fl))
     elseif alloc === nothing || exact
@@ -375,6 +332,7 @@ function dd_cbe_expand(
             holdout_width = holdout_width,
             batch_blocks = batch_blocks,
             cap_selection = cap_selection,
+            rank_selection = rank_selection,
             audit = audit,
             acceptance_factor = acceptance_factor,
         )
@@ -397,11 +355,26 @@ function dd_cbe_expand(
     grown = TLArray(
         oplus([frame, TLArray(setitag(directions, fl, Telum.inds(frame)[fl].itags))], (fl,)),
     )
-    # The grown frame replaces its side; the other frame passes through unchanged.
+    # The grown frame replaces its side; the other frame passes through unchanged, or grown by
+    # the selection's partner.
+    opposite =
+        opposite_partner ?
+        _opposite_partner(
+            frame_pair,
+            mpo,
+            bond,
+            lenv,
+            renv,
+            directions,
+            side,
+            ledger,
+            kc,
+            version,
+        ) : (left ? right_basis : left_basis)
     if left
         return CBEExpansion(
             _check_frame(grown, :left, "dd_cbe_expand U_ex"),
-            right_basis,
+            opposite,
             nq,
             0,
             0.0,
@@ -409,13 +382,71 @@ function dd_cbe_expand(
         )
     end
     return CBEExpansion(
-        left_basis,
+        opposite,
         _check_frame(grown, :right, "dd_cbe_expand V_ex"),
         0,
         nq,
         0.0,
         0.0,
     )
+end
+
+"""
+    _opposite_partner(frame_pair, mpo, bond, lenv, renv, directions, side, ledger, kc, version)
+        -> the opposite frame grown by the partner of `directions`
+
+The two-sided completion of a DD-QR CBE. The selected `directions` (`Q`, orthonormal, outside the
+frame) capture `Q Q' A` of the DD block `A = (1 - U0 U0') X (1 - V0' V0)`, with `X` the two-site
+action on `U0 S0 V0`. Its partner is the other factor: on the left the rows of `Q' A`, streamed as
+`Q' X` (`_stream_right` conjugates the probe, so these are rows of `Q' X`, not of `transpose(Q) X`)
+with `V0` projected out; on the right the columns `A Q'`, streamed as `X Q'` with `U0` projected
+out. `Q` lies outside `U0` (`V0`), so that projection is the whole of `A`'s other projector. The
+two-pass QR of the selection orthonormalises it (at most as many directions as `Q`), and the
+opposite frame becomes `[V0, V_aug]` (`[U0, U_aug]`), which contains the captured block on both
+sides. One streamed two-site application as wide as `Q`, charged to `ledger.n_probes`. No random
+draw, so the step's random stream is that of the one-sided CBE.
+"""
+function _opposite_partner(
+    frame_pair::BondFrame,
+    mpo::MPO,
+    bond::Int,
+    lenv::MPOLink,
+    renv::MPOLink,
+    directions,
+    side::Symbol,
+    ledger,
+    kc::KernelCounters,
+    version::Int,
+)
+    left = side === :left
+    opposite, opposite_side, opposite_leg =
+        left ? (frame_pair.V0, :right, 1) : (frame_pair.U0, :left, 3)
+    # left: `Q` in U0's layout, rows `Q' X` (the adjoint sketch); right: `Q` in V0's layout, `X Q'`.
+    op = TwoSiteSketchOp(
+        frame_pair,
+        mpo,
+        bond,
+        lenv,
+        renv;
+        adjoint = left,
+        version = version,
+        counters = kc,
+    )
+    image = Ref{Any}(nothing)
+    apply_two_site_sketch!(image, directions, op)
+    ledger === nothing || (ledger.n_probes += leg_dim(directions, left ? 3 : 1))
+    partner, _ = _dd_select(opposite, image[], opposite_side, kc)
+    partner === nothing && return opposite
+    grown = TLArray(
+        oplus(
+            [
+                opposite,
+                TLArray(setitag(partner, opposite_leg, Telum.inds(opposite)[opposite_leg].itags)),
+            ],
+            (opposite_leg,),
+        ),
+    )
+    return _check_frame(grown, opposite_side, "dd_cbe_expand opposite partner")
 end
 
 """
