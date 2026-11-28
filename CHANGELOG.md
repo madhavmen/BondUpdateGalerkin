@@ -25,6 +25,10 @@ minor version may change the public API.
   nothing, so on the XX domain wall (L = 20, T = 10, adaptive ranked RSVD, ranked Krylov) their
   error at dt 0.2 / 0.4 equalled order 2's (5.5e-5 / 4.6e-4). Factors 2 and 4 gave 4e-6 (order 3,
   dt 0.2) and 1e-6 (order 4, dt 0.4) at the same wall time and final rank (job 18274721).
+  One Heston step (order 3, 32^2, h 0.02) against the dense Radau IIA(2) step: 4.8e-5 at 1.2 for
+  both the rational root and the Newton-GMRES stages, 1.6e-5 / 9.8e-6 at 2.4; the two no longer
+  share frames, so `test_nonlinear_step.jl` compares them at 1.2 and grades both at the default
+  against the dense step (job 18281117).
 
 ### Fixed (numerical behaviour: the per-bond work ceiling)
 

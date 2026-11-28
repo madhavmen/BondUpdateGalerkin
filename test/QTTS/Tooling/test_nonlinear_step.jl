@@ -3,7 +3,8 @@
 # routing, stage-basis rules and ledger, and the frozen b155550 QTT runs (Heston backward pricing,
 # GP real time and ground state). The frozen Heston run was made by Newton-GMRES stages with exact
 # stage keeps at fixed tolerances, so it passes those settings; the default rational root is
-# checked against them on one step.
+# checked against them on one step (at the frozen run's ceiling) and, with them, against the dense
+# Radau IIA(2) step at the order's default ceiling.
 #
 # The plane wave runs at order 2 and two step sizes; the frozen runs are the fixtures
 # `qtt_heston_backward` and `qtt_gp` (test/fixtures/b155550).
@@ -189,17 +190,36 @@ rates(step_sizes, errors) = [
             )
         end
         # one step by the default for a linear flow, the unshifted rational root, against the stages
-        rational_state, newton_state = qtt_mps(initial), qtt_mps(initial)
+        # and against the dense Radau IIA(2) step R(hA) v that both solve,
+        # R(z) = (1 + z/3) / (1 - 2z/3 + z^2/6)
         # (fixed tolerances: the rational root's Arnoldi cap meets tol_stage = 1e-9)
         comparison =
             (order = 3, maxdim = 64, tol_trunc = 1e-10, tol_stage = 1e-9, tol_scaling = :fixed)
-        rational = qtt_bug_step!(rational_state, flow, 0.0, h; comparison...)
-        qtt_bug_step!(newton_state, flow, 0.0, h; comparison..., stage_solver = :newton_gmres)
+        scaled_generator = Matrix{ComplexF64}(flow.pref * h * op_dense(heston_op(g, params)))
+        identity_matrix = Matrix{ComplexF64}(I, size(scaled_generator)...)
+        radau_step =
+            (identity_matrix - (2 / 3) * scaled_generator + scaled_generator^2 / 6) \
+            ((identity_matrix + scaled_generator / 3) * vec(tt_dense(initial)))
+        function one_step(; keywords...)
+            state = qtt_mps(initial)
+            report = qtt_bug_step!(state, flow, 0.0, h; comparison..., keywords...)
+            return vec(tt_dense(qtt_cores(state))), report
+        end
+        # at the frozen run's ceiling (1.2, the order-3 default before default_bond_ceiling_factor)
+        # both solvers integrate in the same frames, so they agree to the stage tolerance
+        legacy_ceiling = (bond_ceiling_factor = 1.2,)
+        rational_legacy, rational = one_step(; legacy_ceiling...)
+        newton_legacy, _ = one_step(; legacy_ceiling..., stage_solver = :newton_gmres)
         @test rational.solver === :krylov_rational && rational.converged
-        @test _relerr(
-            vec(tt_dense(qtt_cores(rational_state))),
-            vec(tt_dense(qtt_cores(newton_state))),
-        ) < 1e-6
+        @test _relerr(rational_legacy, newton_legacy) < 1e-6
+        # the order's default ceiling (2.4 at order 3) widens the frames of both; the Newton path's
+        # correction rounds then add their own directions, so the two no longer share frames (job
+        # 18281117: 1.2e-5 apart). Each is no less accurate against R(hA) v than at the frozen
+        # run's ceiling (there both 4.8e-5; at 2.4: 1.6e-5 rational, 9.8e-6 Newton)
+        rational_default, _ = one_step()
+        newton_default, _ = one_step(; stage_solver = :newton_gmres)
+        @test _relerr(rational_default, radau_step) <= _relerr(rational_legacy, radau_step)
+        @test _relerr(newton_default, radau_step) <= _relerr(newton_legacy, radau_step)
         final = vec(tt_dense(qtt_cores(psi)))
         reference = frozen_vector(legacy["final_state"])
         @info "Heston fixture: relative difference $(_relerr(final, reference)), chi $(maximum(bond_dims(psi))) (frozen $(legacy["trajectory"][end]["chi"]))"

@@ -46,7 +46,7 @@ never against the code under test.
 | | `test_cores.jl` | Sampled functions, separable embedding, the round trip through `SymMPS`. |
 | | `test_operators.jl` | TT operators against dense ones in both layouts; the BUG MPO applies the same matrix. |
 | | `test_derivatives.jl` | Derivative MPOs and 2D assembly against dense stencils; boundary-stencil convergence. |
-| | `test_nonlinear_step.jl` | `qtt_bug_step!`: convergence on an exact nonlinear solution, tolerances, solver routing, and the frozen Heston and GP runs. |
+| | `test_nonlinear_step.jl` | `qtt_bug_step!`: convergence on an exact nonlinear solution, tolerances, solver routing, the frozen Heston and GP runs, and the Heston step's rational root and Newton stages against the dense Radau IIA(2) step. |
 | `QTTS/Models/Heston/` | `test_heston.jl` | The Heston generator against dense, mass conservation, a manufactured affine solution, the BUG step against the dense exponential. |
 | `QTTS/Models/GrossPitaevskii/` | `test_gross_pitaevskii.jl` | The GP right-hand side on QTT against dense. |
 | `Baselines/` | `test_baselines.jl` | TDVP2 on the XX chain against its frozen run and free fermions; a QTT TDVP2 step against the dense exponential. |
