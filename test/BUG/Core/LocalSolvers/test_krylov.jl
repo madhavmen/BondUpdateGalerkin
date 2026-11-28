@@ -249,7 +249,7 @@ end
 
 @testset "tensor_inner: the block dot equals the contraction" begin
     # Telum._dot_aligned (concrete tensors, no w-matrices) against the full contraction of
-    # `conj(bra)` with `ket` it replaces, at U(1) and no symmetry; a conjugated view contracts
+    # `conj(bra)` with `ket` it replaces, at U(1) and no symmetry; a lazy view contracts
     contracted(bra, ket) = begin
         legs = ntuple(identity, length(Telum.inds(bra)))
         product = contract(bra', legs, ket, legs)
@@ -276,9 +276,13 @@ end
             reference = contracted(bra, ket)
             @test abs(tensor_inner(bra, ket) - reference) <= 1e-13 * max(abs(reference), 1.0)
         end
+        # A conjugated view has its arrows flipped, so it is no bra of `second_vector`'s leg
+        # structure: the block dot must decline it rather than return a number, and the contraction
+        # it falls back to refuses the flipped arrows (as the reference contraction does).
         conjugated = conj(first_vector)
         @test Telum._dot_aligned(conjugated, second_vector) === nothing
-        @test tensor_inner(conjugated, second_vector) == contracted(conjugated, second_vector)
+        @test_throws AssertionError contracted(conjugated, second_vector)
+        @test_throws AssertionError tensor_inner(conjugated, second_vector)
     end
     set_symmetry!(:U1)                       # the mode is global: leave the suite's default
 end
