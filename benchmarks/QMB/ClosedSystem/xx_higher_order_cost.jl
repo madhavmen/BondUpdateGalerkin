@@ -317,6 +317,8 @@ end
 
 set_symmetry!(:U1)
 mkpath(OUTPUT_DIR)
+# 5 ms sampling: at the 1 ms default the profiled run took 5-10x the timed one (job 18245643)
+PROFILE_RUN && Profile.init(n = 10_000_000, delay = 0.005)
 arms = [("bug", order, dt) for dt in TIME_STEPS for order in ORDERS]
 RUN_TDVP2 && append!(arms, [("tdvp2", 2, dt) for dt in TIME_STEPS])
 @printf(

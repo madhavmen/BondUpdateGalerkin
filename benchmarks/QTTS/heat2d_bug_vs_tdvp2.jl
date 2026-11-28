@@ -43,7 +43,12 @@
 #      HD_FIELD_TIMES ("" = none).
 
 include(joinpath(@__DIR__, "common.jl"))
-using Printf
+using Printf, Profile
+
+# HD_PROFILE=1: every BUG arm runs under the sampling profiler (5 ms) and writes its flat profile to
+# HD_OUT/profile_<arm>_nu<nu>_h<h>.txt; its wall times are then not timings.
+const PROFILE_RUN = env_int("HD_PROFILE", 0) == 1
+PROFILE_RUN && Profile.init(n = 10_000_000, delay = 0.005)
 
 haskey(ENV, "HD_OUT") || error("set HD_OUT to the output directory")
 const OUTPUT_DIR = ENV["HD_OUT"]
@@ -384,7 +389,32 @@ for nu in DIFFUSIVITIES
     end
     bug_errors = Dict{String,Float64}()
     for arm in BUG_ARMS
-        row = run_arm!(step_rows, snapshot_rows, nu, arm, BUG_STEP, exact_fields)
+        row = if PROFILE_RUN
+            Profile.clear()
+            profiled = Profile.@profile run_arm!(
+                step_rows,
+                snapshot_rows,
+                nu,
+                arm,
+                BUG_STEP,
+                exact_fields,
+            )
+            open(
+                joinpath(OUTPUT_DIR, @sprintf("profile_%s_nu%g_h%g.txt", arm.label, nu, BUG_STEP)),
+                "w",
+            ) do io
+                Profile.print(
+                    IOContext(io, :displaysize => (100000, 250)),
+                    format = :flat,
+                    sortedby = :count,
+                    noisefloor = 2,
+                    C = false,
+                )
+            end
+            profiled
+        else
+            run_arm!(step_rows, snapshot_rows, nu, arm, BUG_STEP, exact_fields)
+        end
         print_row(row)
         push!(final_rows, row)
         bug_errors[arm.label] = row.err_state
