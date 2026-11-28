@@ -144,7 +144,8 @@ const HEADER = [
     "root_frame_left",
     "root_frame_right",
     "discarded",
-    # per closure frontier: degree:seconds:added:width_after:n_h1:n_probes, ";"-separated
+    "ceiling_hits",
+    # per closure frontier: degree:seconds:added:width_after:n_h1:n_probes:capped:met
     "frontiers",
     # the trial-frame width each bond reached in the step (`info.expanded`, the root's left frame
     # at the root), the bond dimensions after the compression, and the exact chi; sampled steps only
@@ -158,21 +159,29 @@ write_row(io, fields) = (println(io, join(format_field.(fields), ",")); flush(io
 
 is_sample_step(step, step_count) = step == 1 || step % SAMPLE_EVERY == 0 || step == step_count
 
-"The closure log of one step, one `degree:seconds:added:width:n_h1:n_probes` entry per sweep."
+"""
+The closure log of one step, one `degree:seconds:added:width:n_h1:n_probes:capped:met` entry per
+sweep; `capped` (0/1) is an enrichment of that sweep stopped at the work ceiling.
+"""
 frontier_summary(ledger) = join(
     (
         @sprintf(
-            "%d:%.4f:%d:%d:%d:%d",
+            "%d:%.4f:%d:%d:%d:%d:%d:%d",
             entry.frontier,
             entry.t,
             entry.added,
             get(entry, :width_after, 0),
             get(entry, :n_h1, 0),
-            get(entry, :n_probes, 0)
+            get(entry, :n_probes, 0),
+            get(entry, :capped, false),
+            get(entry, :met, true)
         ) for entry in ledger.closure_log
     ),
     ";",
 )
+
+"Bond-log visits of the step (half-sweeps and frontier sweeps) that stopped at the work ceiling."
+ceiling_hits(ledger) = count(entry -> get(entry, :workcap, false) === true, ledger.bond_log)
 
 """
 Evolve the domain wall of `chain_length` sites with one method for `step_count` steps of `dt`;
@@ -252,6 +261,7 @@ function run_arm(io, method, order, dt, chain_length, step_count)
                 info === nothing ? 0 : info.expanded[info.root],
                 info === nothing ? 0 : info.root_right,
                 ledger === nothing ? NaN : ledger.discarded,
+                ledger === nothing ? 0 : ceiling_hits(ledger),
                 ledger === nothing ? "" : frontier_summary(ledger),
                 sampled && info !== nothing ? join(info.expanded, ";") : "",
                 sampled ? join(bonds, ";") : "",
