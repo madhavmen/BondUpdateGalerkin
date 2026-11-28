@@ -13,6 +13,8 @@ repeats; record the machine and thread count with every result and compare only 
 | `QTTS/vortex_shedding.jl` | GP vortex shedding behind a paddle: observables, vortex charges, rank, error against dense RK4 | BUG p = 2/3/4, TDVP2 (lagged, consistent), split-dissipation TDVP |
 | `QTTS/gp_dissipation_bug_vs_tdvp2.jl` | the same shedding problem per damping gamma: error and bond growth, observables against dense RK4, TDVP2 steps to match BUG at h = 0.1 | BUG p = 1 (frozen density) and 2, a TDVP2 step ladder |
 | `QTTS/heat_parity_bug_vs_tdvp2.jl` | 1D heat equation on reflection-charge (Z2) QTT states: TDVP2 steps to match BUG at dt = 0.1 per viscosity | BUG p = 1 and 2 (Z2 and no-symmetry control), a TDVP2 step ladder |
+| `QTTS/heat2d_bug_vs_tdvp2.jl` | 2D heat equation (no symmetry) against the exact solution per diffusivity: error, wall, bond growth, frame width per basis stage | BUG p = 1-4 at one step, a TDVP2 step ladder with its own truncation and local Krylov tolerance |
+| `matched_accuracy.py` | the error-vs-wall front of each method and, for every BUG run, the cheapest TDVP2 run at an equal or lower error, from the tables of `heat2d_bug_vs_tdvp2.jl` or `xx_higher_order_cost.jl` run directories | BUG and TDVP2 at matched accuracy, every setting of each counted |
 
 `QTTS/common.jl` holds the shared CSV writer, the independent sparse finite-difference
 references and the shedding fixture (`gp_shedding_problem`). `QTTS/plot_gp_dissipation.py
