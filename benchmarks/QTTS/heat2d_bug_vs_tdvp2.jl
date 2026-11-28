@@ -41,7 +41,8 @@
 #      selection), HD_KRYLOV_WEIGHT ("unit"; "propagated" = the experimental local stopping
 #      weight), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
 #      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_TDVP_KRYLOV_TOL
-#      (1e-12, TDVP2's local exponential tolerance), HD_WARMUP (1),
+#      (1e-12, TDVP2's local exponential tolerance), HD_TDVP_TOLT (= HD_TOLT, TDVP2's per-cut
+#      truncation), HD_WARMUP (1),
 #      HD_FIELD_TIMES ("" = none).
 
 include(joinpath(@__DIR__, "common.jl"))
@@ -92,6 +93,9 @@ end
 # TDVP2's local Krylov tolerance (`qtt_tdvp2_step!(tol_krylov)`, the relative a-posteriori tail of
 # every local exponential); 1e-12 = the step's default.
 const TDVP_KRYLOV_TOL = env_float("HD_TDVP_KRYLOV_TOL", 1e-12)
+# TDVP2's own per-cut truncation (USER 11-16: BUG compresses once per step, TDVP2 cuts every bond
+# twice per step, so the two never share a truncation); unset = HD_TOLT.
+const TDVP_TOL_TRUNC = env_float("HD_TDVP_TOLT", TOL_TRUNC)
 const WARMUP = env_int("HD_WARMUP", 1) == 1
 const FIELD_TIMES = env_list("HD_FIELD_TIMES", "")
 const IMAGE_STRIDE = max(1, 2^BITS ÷ 256)
@@ -186,7 +190,7 @@ function arm_step(arm, flow)
         t,
         h;
         maxdim = MAXDIM,
-        tol_trunc = TOL_TRUNC,
+        tol_trunc = TDVP_TOL_TRUNC,
         tol_krylov = TDVP_KRYLOV_TOL,
     )
     parallel = arm.mode === :serial ? false : arm.mode
@@ -353,7 +357,8 @@ println(
     "nus $DIFFUSIVITIES, BUG h = $BUG_STEP, maxdim $MAXDIM, tol_basis $TOL_BASIS, tol_trunc ",
     "$TOL_TRUNC, threads $(Threads.nthreads()), arms ",
     join([arm.label for arm in ARMS], ", "),
-    RUN_TDVP ? ", TDVP2 steps $TDVP_STEPS (tol_krylov $TDVP_KRYLOV_TOL)" : "",
+    RUN_TDVP ?
+    ", TDVP2 steps $TDVP_STEPS (tol_krylov $TDVP_KRYLOV_TOL, tol_trunc $TDVP_TOL_TRUNC)" : "",
     ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE (weight ",
     "$(EXPANSION.krylov_weight)) ranked at ",
     "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
