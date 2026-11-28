@@ -185,9 +185,15 @@ function cbe_bug_step!(
     expansion = resolve_krylov_recurrence(expansion, hermitian)
     # The trajectory's directions are ranked against each other: there is no chain order to append
     # them in.
-    krylov_controls(expansion).candidate_rule === :trajectory &&
+    controls = krylov_controls(expansion)
+    :trajectory in (controls.candidate_rule, controls.frontier_candidate_rule) &&
         krylov_rank_tol <= 0 &&
-        throw(ArgumentError("krylov_candidates = :trajectory needs krylov_rank_tol > 0"))
+        throw(
+            ArgumentError(
+                "krylov_candidates / krylov_frontier_candidates = :trajectory needs " *
+                "krylov_rank_tol > 0",
+            ),
+        )
 
     # The per-bond, per-test allowances `tol_basis` buys, and the `|tau|/||psi||` scale every
     # residual is measured in. The norm comes from the centre tensor, which carries the whole norm

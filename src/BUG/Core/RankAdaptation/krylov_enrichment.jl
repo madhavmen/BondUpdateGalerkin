@@ -378,10 +378,13 @@ selection appends to that frame. Without a CBE the frame stays `start_frame` and
 are already outside it.
 
 `candidate_rule = :trajectory` (`DDQRExpansion(krylov_candidates)`; ranked stages of the state's
-own chains only, `state_seed = true`: a closure frontier keeps `:chain`) runs the same chain with
-the same stop and Tests C/D, but offers the ranked selection the principal directions of the
-local solution it converged to ([`_trajectory_candidates`](@ref)), projected out of the final
-frame and kept above the allowance, instead of its vectors. `:chain` is bitwise the rule above.
+own chains, `state_seed = true`) runs the same chain with the same stop and Tests C/D, but offers
+the ranked selection the principal directions of the local solution it converged to
+([`_trajectory_candidates`](@ref)), projected out of the final frame and kept above the
+allowance, instead of its vectors. `frontier_candidate_rule` (`krylov_frontier_candidates`) makes
+the same choice for a closure frontier's chain (`state_seed = false`): the frontier's local
+evolution over the step, in the absolute normalisation of its weights. `:chain` is bitwise the
+rule above.
 """
 function _krylov_enrich(
     seed,
@@ -400,16 +403,21 @@ function _krylov_enrich(
     rebase = nothing,
     weight_rule::Symbol = :unit,
     candidate_rule::Symbol = :chain,
+    frontier_candidate_rule::Symbol = :chain,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
-    candidate_rule in KRYLOV_CANDIDATES ||
-        throw(ArgumentError("unknown local Krylov candidates: $candidate_rule"))
+    for rule in (candidate_rule, frontier_candidate_rule)
+        rule in KRYLOV_CANDIDATES ||
+            throw(ArgumentError("unknown local Krylov candidates: $rule"))
+    end
     perp = side === :left ? perp_component : perp_component_right
     fl = side === :left ? 3 : 1
     allow = alloc.krylov
     ranked = alloc.krylov_rank > 0
-    # the ranked stage of the state's own chain takes the trajectory's directions after the chain
-    trajectory = ranked && state_seed && candidate_rule === :trajectory
+    # a ranked stage takes the trajectory's directions after the chain: the state's chains by
+    # `candidate_rule`, a closure frontier's (`state_seed = false`) by `frontier_candidate_rule`
+    trajectory =
+        ranked && (state_seed ? candidate_rule : frontier_candidate_rule) === :trajectory
     # the ranked rule's collected residuals, and how many came from Test D directions
     candidates, n_test_d_candidates = Any[], 0
     frame = start_frame

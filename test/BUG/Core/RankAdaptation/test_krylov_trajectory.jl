@@ -8,11 +8,13 @@
 #   - on a stiff 1D heat step from one vector, ranking the trajectory's directions gives a frame
 #     several times narrower than ranking the chain's vectors, both Galerkin errors within the
 #     allowance (numbers measured with a numpy port of these cases);
-#   - the knob: default `:chain`, validated, refused without a ranked stage or with the fed-forward
-#     CBE; on the U(1) XX chain `:chain` is bitwise the default step and `:trajectory` as accurate
-#     as the ranked chain test's bound; on a stiff no-symmetry QTT heat step it is accurate against
-#     the exact solution with frames no wider than the chain's (ceiling 6), and under the default
-#     ceiling, which binds there, no less accurate than the chain's vectors.
+#   - the knobs (`krylov_candidates` for the state's chains, `krylov_frontier_candidates` for the
+#     closure frontiers'): default `:chain`, validated, refused without a ranked stage (and the
+#     state's with the fed-forward CBE); on the U(1) XX chain `:chain` is bitwise the default step
+#     and every `:trajectory` combination as accurate as the ranked chain test's bound; on a stiff
+#     no-symmetry QTT heat step they are accurate against the exact solution with frames no wider
+#     than the chain's (ceiling 6), and under the default ceiling, which binds there, no less
+#     accurate than the chain's vectors.
 # Seconds.
 
 using Test, LinearAlgebra, Random
@@ -72,9 +74,11 @@ accept_all = (_, _, _) -> true
     @testset "the snapshot Gram is the trajectory's" begin
         points = 100
         seed = heat_seed(points)
-        # stiff heat (||tau A|| = 204), relative to the decayed state; unitary, absolute
+        # stiff heat (||tau A|| = 204) relative to the decayed state (the state's seed) and absolute
+        # (a closure frontier's); unitary, absolute
         for (generator, tau, relative, tolerance) in (
             (heat_laplacian(points, 1e-2), ComplexF64(0.5), true, 1e-9),      # measured 1.2e-12
+            (heat_laplacian(points, 1e-2), ComplexF64(0.5), false, 1e-9),     # measured 1.2e-12
             (heat_laplacian(points, 1e-4), ComplexF64(-2im), false, 1e-8),    # measured 1.6e-10
         )
             # Arnoldi (CGS2, orthonormal to rounding): the Hessenberg is V' A V, and the snapshots'
@@ -169,6 +173,18 @@ accept_all = (_, _, _) -> true
             DDQRExpansion(krylov_candidates = :snapshots),
             true,
         )
+        # the closure frontiers' chains: their own knob, default :chain
+        @test DDQRExpansion().krylov_frontier_candidates === :chain
+        @test krylov_controls(DDQRExpansion()).frontier_candidate_rule === :chain
+        frontier_policy = DDQRExpansion(krylov_frontier_candidates = :trajectory)
+        @test krylov_controls(frontier_policy).frontier_candidate_rule === :trajectory
+        @test krylov_controls(frontier_policy).candidate_rule === :chain
+        @test resolve_krylov_recurrence(frontier_policy, true).krylov_frontier_candidates ===
+              :trajectory
+        @test_throws ArgumentError resolve_krylov_recurrence(
+            DDQRExpansion(krylov_frontier_candidates = :snapshots),
+            true,
+        )
         # a chain fed forward mixes operators: no one trajectory
         @test_throws ArgumentError resolve_krylov_recurrence(
             DDQRExpansion(
@@ -195,7 +211,8 @@ accept_all = (_, _, _) -> true
         start_vector = dense_state(start_state)
         dense_hamiltonian = Matrix(dense_heisenberg(chain_length; J = 1.0, delta = 0.0))
         exact_vector = exp(time_step * dense_hamiltonian) * start_vector
-        function step(candidates)
+        # one order-2 step (it has a closure frontier) with the state's and the frontiers' rules
+        function step(candidates, frontier_candidates = :chain)
             state = copy(start_state)
             info = cbe_bug_step!(
                 state,
@@ -205,29 +222,43 @@ accept_all = (_, _, _) -> true
                 order = 2,
                 krylov_rank_tol = 1e-6,
                 expansion = candidates === nothing ? DDQRExpansion() :
-                            DDQRExpansion(krylov_candidates = candidates),
+                            DDQRExpansion(
+                    krylov_candidates = candidates,
+                    krylov_frontier_candidates = frontier_candidates,
+                ),
             )
             return (vector = dense_state(state), stage = info.record.D_stage)
         end
+        step_error(result) = norm(result.vector - exact_vector) / norm(start_vector)
         default_step = step(nothing)
         chain_step = step(:chain)
         @test norm(default_step.vector - chain_step.vector) == 0
         trajectory_step = step(:trajectory)
-        chain_error = norm(chain_step.vector - exact_vector) / norm(start_vector)
-        trajectory_error = norm(trajectory_step.vector - exact_vector) / norm(start_vector)
+        chain_error, trajectory_error = step_error(chain_step), step_error(trajectory_step)
         chain_stage, trajectory_stage = chain_step.stage, trajectory_step.stage
         @info "XX order 2 ranked" chain_error trajectory_error chain_stage trajectory_stage
         # the bound test_krylov_ranked.jl holds the ranked chain to at these settings
         @test trajectory_error < 1e-4
+        # the frontiers' trajectory, alone and with the state's
+        frontier_error = step_error(step(:chain, :trajectory))
+        both_error = step_error(step(:trajectory, :trajectory))
+        @info "XX order 2 ranked, frontier trajectory" frontier_error both_error
+        @test frontier_error < 1e-4
+        @test both_error < 1e-4
         # the trajectory is ranked against itself: there is no chain order to append it in
-        @test_throws ArgumentError cbe_bug_step!(
-            copy(start_state),
-            hamiltonian,
-            time_step;
-            settings...,
-            order = 2,
-            expansion = DDQRExpansion(krylov_candidates = :trajectory),
+        for policy in (
+            DDQRExpansion(krylov_candidates = :trajectory),
+            DDQRExpansion(krylov_frontier_candidates = :trajectory),
         )
+            @test_throws ArgumentError cbe_bug_step!(
+                copy(start_state),
+                hamiltonian,
+                time_step;
+                settings...,
+                order = 2,
+                expansion = policy,
+            )
+        end
     end
 
     @testset "no symmetry: a stiff QTT heat step" begin
@@ -265,7 +296,7 @@ accept_all = (_, _, _) -> true
         exact = propagator * start_field * transpose(propagator)
         tol_basis = 1e-6
         # (relative error, widest frame of the basis build over every bond and stage)
-        function heat_step(candidates; ceiling = nothing)
+        function heat_step(candidates, frontier_candidates = :chain; ceiling = nothing)
             psi = qtt_mps(initial)
             report = qtt_bug_step!(
                 psi,
@@ -277,7 +308,11 @@ accept_all = (_, _, _) -> true
                 maxdim = 64,
                 tol_basis = tol_basis,
                 tol_trunc = 1e-10,
-                expansion = DDQRExpansion(mode = :rank_adaptive, krylov_candidates = candidates),
+                expansion = DDQRExpansion(
+                    mode = :rank_adaptive,
+                    krylov_candidates = candidates,
+                    krylov_frontier_candidates = frontier_candidates,
+                ),
                 krylov_rank_tol = qtt_step_tolerance(tol_basis, step_size, order),
                 bond_ceiling_factor = ceiling,
             )
@@ -286,21 +321,40 @@ accept_all = (_, _, _) -> true
             return (error = relative_error, width = widest)
         end
         # a ceiling that does not bind (the heat campaign's factor 6): both accurate, the
-        # trajectory's frames no wider
+        # trajectory's frames no wider (measured 1.7e-6 / 1.1e-7, widest 24 both)
         chain = heat_step(:chain; ceiling = 6)
         trajectory = heat_step(:trajectory; ceiling = 6)
-        chain_error, trajectory_error = chain.error, trajectory.error
-        chain_width, trajectory_width = chain.width, trajectory.width
-        @info "QTT heat, ceiling 6" chain_error trajectory_error chain_width trajectory_width
+        both = heat_step(:trajectory, :trajectory; ceiling = 6)
+        chain_error, trajectory_error, both_error = chain.error, trajectory.error, both.error
+        chain_width, trajectory_width, both_width = chain.width, trajectory.width, both.width
+        @info(
+            "QTT heat, ceiling 6",
+            chain_error,
+            trajectory_error,
+            both_error,
+            chain_width,
+            trajectory_width,
+            both_width,
+        )
         @test trajectory.width <= chain.width
         @test trajectory.error <= 2 * chain.error + tol_basis
+        @test both.width <= chain.width
+        @test both.error <= 2 * chain.error + tol_basis
         # the default ceiling (1.2 at order 2) binds on this stiff step: ranking the chain's
         # vectors keeps the wrong directions under the cap (measured error 0.36 against 6.9e-4
         # for the trajectory's, root frames 5 x 5 both)
         capped_chain = heat_step(:chain)
         capped_trajectory = heat_step(:trajectory)
+        capped_both = heat_step(:trajectory, :trajectory)
         capped_chain_error, capped_trajectory_error = capped_chain.error, capped_trajectory.error
-        @info "QTT heat order 2, default ceiling" capped_chain_error capped_trajectory_error
+        capped_both_error = capped_both.error
+        @info(
+            "QTT heat order 2, default ceiling",
+            capped_chain_error,
+            capped_trajectory_error,
+            capped_both_error,
+        )
         @test capped_trajectory.error <= capped_chain.error
+        @test capped_both.error <= capped_chain.error
     end
 end

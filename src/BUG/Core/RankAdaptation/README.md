@@ -40,8 +40,11 @@ local solution `V_k exp(s tau H_k) e_1` it converged to, in `L2(0, 1)` and at th
 (`_trajectory_snapshots`, `_trajectory_candidates`). On a stiff dissipative step the polynomial
 chain passes through many directions of modes that decay within the step; the trajectory keeps
 only what the solution holds. In a dense two-mode model of the stiff 2D heat step (nu 1e-2, h
-0.1-0.5, tol 1e-6 / 1e-8) the frames were 2.5-4.5x narrower at errors within the tolerance. The
-closure frontiers keep `:chain`.
+0.1-0.5, tol 1e-6 / 1e-8) the frames were 2.5-4.5x narrower at errors within the tolerance. On the
+QTT step (L = 16, nu 1e-2) it shrank the half-sweep frames as predicted, but the order-p closure
+frontiers' chains then refilled them to the ceiling; `krylov_frontier_candidates = :trajectory`
+(experimental, default off) makes the same choice for those chains, ranking each frontier's local
+evolution over the step in the absolute normalisation of its weights.
 
 ## The work ceiling
 

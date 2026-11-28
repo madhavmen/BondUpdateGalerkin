@@ -16,9 +16,18 @@ minor version may change the public API.
   frontiers add little. A dense two-mode model of the same step gave 2.5-4.5x narrower frames at
   errors within `tol_basis`. On a stiff QTT heat step under the default ceiling (L = 10, nu 0.05,
   h 0.5, order 2, where the ceiling binds) the ranked chain's vectors gave a relative error of 0.36,
-  the trajectory's 6.9e-4. Not yet graded at L = 16. Refused with `krylov_cbe_forward` and
-  without a ranked stage; closure frontiers keep `:chain`. The recurrences also return their
-  Hessenberg. Test: `test_krylov_trajectory.jl`.
+  the trajectory's 6.9e-4. Refused with `krylov_cbe_forward` and without a ranked stage. The
+  recurrences also return their Hessenberg. Graded at L = 16 (2D heat, T 2, one node, BUG2/BUG4,
+  maxdim 128, tol_basis 1e-6, tol_trunc 1e-8, ceiling 6; err / wall): nu 1e-2 h 0.5 9.9e-6 / 56 s
+  -> 1.6e-8 / 41 s (BUG2) and 9.6e-6 / 90 s -> 6.8e-9 / 76 s (BUG4), h 0.25 5.6e-7 -> 7.6e-9
+  (BUG2, 62 -> 36 s), h 0.1 equal error at 0.44x (BUG2) / 0.89x (BUG4) the wall; nu 1e-3 h 0.5 the
+  error +7% / +18% at 0.90x / 0.94x the wall, so not the driver default. Final chi 32 -> 15 at nu
+  1e-2 h 0.5; the half-sweep stage adds 38-111 Krylov directions per step instead of 476-613, but
+  the order-p closure frontiers' chains then refill the frames to the ceiling. Test:
+  `test_krylov_trajectory.jl`.
+- `DDQRExpansion(krylov_frontier_candidates = :trajectory)`: the same choice for the ranked chains
+  of the order-p closure frontiers (each frontier's local evolution over the step, absolute
+  normalisation). Default `:chain`; refused without a ranked stage. Not yet graded at L = 16.
 
 - `DDQRExpansion(krylov_weight = :propagated)`: the local Krylov stopping weight with the
   defect's propagation over the rest of the step estimated by `||exp((1-s) tau H_{k+1})

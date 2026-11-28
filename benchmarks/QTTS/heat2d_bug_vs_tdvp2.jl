@@ -41,7 +41,7 @@
 #      ("rank_adaptive"), HD_KRYLOV ("lanczos"), HD_KRYLOV_RANK_RATIO (1.0; 0 = sequential Krylov
 #      selection), HD_KRYLOV_WEIGHT ("unit"; "propagated" = the experimental local stopping
 #      weight), HD_KRYLOV_CANDIDATES ("chain"; "trajectory" = the experimental ranked candidates),
-#      HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
+#      HD_KRYLOV_FRONTIER_CANDIDATES (the same for the closure frontiers' chains), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
 #      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_TDVP_KRYLOV_TOL
 #      (1e-12, TDVP2's local exponential tolerance), HD_TDVP_TOLT (= HD_TOLT, TDVP2's per-cut
 #      truncation), HD_WARMUP (1),
@@ -81,12 +81,15 @@ const KRYLOV_WEIGHT = Symbol(env_string("HD_KRYLOV_WEIGHT", "unit"))
 # engine default, the chain's vectors) or the experimental "trajectory" (the principal directions
 # of the local solution the chain converged to).
 const KRYLOV_CANDIDATES = Symbol(env_string("HD_KRYLOV_CANDIDATES", "chain"))
+# The same for the order-p closure frontiers' chains (`DDQRExpansion(krylov_frontier_candidates)`).
+const KRYLOV_FRONTIER_CANDIDATES = Symbol(env_string("HD_KRYLOV_FRONTIER_CANDIDATES", "chain"))
 # the selection's acceptance as a share of the bond's sample allowance (DDQRExpansion's defaults)
 const EXPANSION = DDQRExpansion(;
     mode = RSVD_MODE,
     krylov_mode = KRYLOV_MODE,
     krylov_weight = KRYLOV_WEIGHT,
     krylov_candidates = KRYLOV_CANDIDATES,
+    krylov_frontier_candidates = KRYLOV_FRONTIER_CANDIDATES,
     acceptance_factor = env_float("HD_ACCEPT", 1.0),
     holdout_width = env_int("HD_HOLDOUT", 4),
     tail_factor = env_float("HD_TAIL", 0.10),
@@ -100,6 +103,8 @@ function krylov_label()
     parts = [String(KRYLOV_MODE)]
     EXPANSION.krylov_weight === :unit || push!(parts, String(EXPANSION.krylov_weight))
     EXPANSION.krylov_candidates === :chain || push!(parts, String(EXPANSION.krylov_candidates))
+    EXPANSION.krylov_frontier_candidates === :chain ||
+        push!(parts, "frontier-$(EXPANSION.krylov_frontier_candidates)")
     return join(parts, "/")
 end
 # `cbe_bug_step!`'s `bond_ceiling_factor` ("" = the engine default 1.2): each bond's frame may grow to
@@ -374,7 +379,8 @@ println(
     RUN_TDVP ?
     ", TDVP2 steps $TDVP_STEPS (tol_krylov $TDVP_KRYLOV_TOL, tol_trunc $TDVP_TOL_TRUNC)" : "",
     ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE (weight ",
-    "$(EXPANSION.krylov_weight), candidates $(EXPANSION.krylov_candidates)) ranked at ",
+    "$(EXPANSION.krylov_weight), candidates $(EXPANSION.krylov_candidates), frontier candidates ",
+    "$(EXPANSION.krylov_frontier_candidates)) ranked at ",
     "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
     "$(EXPANSION.acceptance_factor), holdout $(EXPANSION.holdout_width), tail ",
     "$(EXPANSION.tail_factor), cap selection $(EXPANSION.cap_selection), ceiling factor ",

@@ -311,8 +311,13 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # :trajectory: the same chain and stop, but the principal directions of the local solution it
     # converged to, over the step (L2 in time) and at its end (`_trajectory_candidates`); a stiff
     # dissipative step then keeps the directions its solution holds, not the decayed ones the
-    # polynomial chain passes through. Experimental, default off. Closure frontiers keep :chain.
+    # polynomial chain passes through. Experimental, default off. Closure frontiers: below.
     krylov_candidates::Symbol = :chain
+    # The same choice for the ranked local Krylov stages of the order-p closure frontiers (the
+    # frontier sweeps' chains, seeded by a frontier, not the state): :trajectory ranks the
+    # principal directions of the frontier's local evolution over the step, in the absolute
+    # normalisation of the frontier weights. Experimental, default off.
+    krylov_frontier_candidates::Symbol = :chain
     # true: the half-sweeps also run this CBE on every local Krylov direction whose weight exceeds
     # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
     # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
@@ -345,6 +350,7 @@ krylov_controls(policy::DDQRExpansion) = (
     fixed_depth = policy.krylov_fixed_depth,
     weight_rule = policy.krylov_weight,
     candidate_rule = policy.krylov_candidates,
+    frontier_candidate_rule = policy.krylov_frontier_candidates,
 )
 
 expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
@@ -375,12 +381,13 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     policy.krylov_weight === :propagated &&
         policy.krylov_cbe_forward &&
         throw(ArgumentError("krylov_weight = :propagated does not combine with krylov_cbe_forward"))
-    policy.krylov_candidates in KRYLOV_CANDIDATES || throw(
-        ArgumentError(
-            "krylov_candidates must be one of $(KRYLOV_CANDIDATES), " *
-            "got $(policy.krylov_candidates)",
-        ),
+    for (name, rule) in (
+        (:krylov_candidates, policy.krylov_candidates),
+        (:krylov_frontier_candidates, policy.krylov_frontier_candidates),
     )
+        rule in KRYLOV_CANDIDATES ||
+            throw(ArgumentError("$name must be one of $(KRYLOV_CANDIDATES), got $rule"))
+    end
     # A chain fed forward runs on a growing space: its Hessenberg mixes the operators it ran on, so
     # it holds no one trajectory.
     policy.krylov_candidates === :trajectory &&

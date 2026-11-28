@@ -10,8 +10,9 @@ const KRYLOV_RECURRENCES = (:lanczos, :arnoldi)
 const KRYLOV_WEIGHTS = (:unit, :propagated)
 
 """
-The frame candidates of a ranked local Krylov stage (`DDQRExpansion(krylov_candidates)`,
-[`_krylov_enrich`](@ref)): `:chain` (default) the chain's own vectors at their weights,
+The frame candidates of a ranked local Krylov stage (`DDQRExpansion(krylov_candidates)` for the
+state's chains, `krylov_frontier_candidates` for the closure frontiers'; [`_krylov_enrich`](@ref)):
+`:chain` (default) the chain's own vectors at their weights,
 `:trajectory` the principal directions of the local solution the chain converged to
 ([`_trajectory_candidates`](@ref)).
 """
