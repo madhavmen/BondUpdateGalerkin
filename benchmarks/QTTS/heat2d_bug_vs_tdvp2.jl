@@ -27,8 +27,9 @@
 # Observables (run and exact): total heat sum(u) dA (conserved by the periodic flow), the energy
 #           sum(u^2) dA (decays), the peak max(u) (decays); the exact field's minimal QTT rank at
 #           relative accuracy 1e-4 and 1e-6 (TT-SVD), against which the runs' bond growth is judged.
-# Output (HD_OUT): heat_steps.csv (per step: bond, BUG frames, discarded weight, TDVP2 backward
-#           growth, wall), heat_snapshots.csv (per snapshot: errors, observables, bond profile),
+# Output (HD_OUT): heat_steps.csv (per step: bond, BUG frames and where their width comes from
+#           (`basis_stages`, common.jl), discarded weight, TDVP2 backward growth, wall),
+#           heat_snapshots.csv (per snapshot: errors, observables, bond profile),
 #           heat_reference.csv (exact observables and ranks), heat_dissipation.csv (final rows),
 #           heat_fields.csv + fields/*.f32 (u images at HD_FIELD_TIMES, at most 256^2, Float32, x
 #           fastest). Plots: benchmarks/QTTS/plot_heat2d.py <HD_OUT>.

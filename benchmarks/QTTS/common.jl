@@ -353,10 +353,36 @@ root-solve residual and the summed root Krylov iterations over the step's stages
 the DD expansion selected with its largest sampled residual (left or right side), and the frame
 audits: the largest isometry defect of the frame cores and the share of the step input outside them.
 """
+"""
+    basis_stages(basis_log) -> String
+
+Where a BUG step's frame width comes from, per stage of its last basis build: one
+`stage:cbe:krylov:width:ceiling` entry per stage (`0` = the half-sweeps, `j` = the closure frontier
+sweeps of degree `j`): the directions its bond expansions and local Krylov chains added (summed over
+its bonds), the widest frame it left and how many of its bonds stopped at the work ceiling.
+"""
+function basis_stages(basis_log)
+    basis_log === nothing && return ""
+    stages = Dict{Int,Vector{Int}}()
+    for entry in basis_log.bond_log
+        totals = get!(stages, get(entry, :frontier, 0), [0, 0, 0, 0])
+        totals[1] += entry.n_selected
+        totals[2] += entry.n_krylov
+        totals[3] = max(totals[3], entry.width)
+        totals[4] += entry.workcap === true
+    end
+    return join(
+        ("$stage:$(totals[1]):$(totals[2]):$(totals[3]):$(totals[4])" for
+         (stage, totals) in sort(collect(stages); by = first)),
+        ";",
+    )
+end
+
 function step_evidence(report)
     stats = report_field(report, :stats, nothing)
     dd = report_field(report, :dd, nothing)
     return (
+        basis_stages = basis_stages(report_field(report, :basis_log, nothing)),
         frame_defect = report_field(report, :frame_defect),
         miss_input = report_field(report, :miss_input),
         root_residual = stats === nothing ? NaN :

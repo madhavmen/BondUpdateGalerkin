@@ -93,7 +93,9 @@ applied as [`qtt_step_tolerance`](@ref) values; `tol_step` in the result records
 The temporal order is a claim to be measured on the whole update, never assumed from `root`.
 `kwargs` go to `cbe_bug_step!` (`tol_krylov` defaults to `_QTT_KRYLOV_MARGIN * tol_basis`).
 Returns the stage statistics, `converged`, the frame widths, the discarded weight, the frame
-audits (`miss_input`, `miss_keep`, `frame_defect`), the basis builds' DD ledger `dd`, `chi`, the
+audits (`miss_input`, `miss_keep`, `frame_defect`), the basis builds' DD ledger `dd`, the last
+basis build's `basis_log` (its per-bond `bond_log`, closure frontier entries tagged `frontier`, and
+its `closure_log`), `chi`, the
 Newton and GMRES totals, and the step's time ledger: `t_step` split into `t_setup` (`H[psi_n]`
 and its MPO), `t_basis`, `t_root` (with the density seconds `t_rho` and GMRES seconds `t_gmres`),
 `t_keep` (the correction rounds' stage states and fields, with their density seconds `t_keep_rho`)
@@ -309,6 +311,13 @@ function qtt_bug_step!(
             solver = solver,
             tol_step = tol_step,
             dd = dd,
+            # the last basis build's per-bond log (half-sweep entries untagged, closure frontier
+            # sweeps tagged `frontier = j`) and its closure log: where the frame width comes from
+            basis_log = engine_info[] === nothing ? nothing :
+                        (
+                bond_log = engine_info[].ledger.bond_log,
+                closure_log = engine_info[].ledger.closure_log,
+            ),
             t_setup = t_setup,
             t_keep = timings.keep,
             t_keep_rho = timings.keep_rho,
