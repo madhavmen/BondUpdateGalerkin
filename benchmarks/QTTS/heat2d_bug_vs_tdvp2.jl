@@ -37,7 +37,8 @@
 # ENV: HD_OUT (required), HD_N (bits per axis, 8 = L 16), HD_T (10.0), HD_SNAP (0.5), HD_NUS
 #      ("1e-4,1e-3,1e-2"), HD_BUG_H (0.1), HD_ARMS ("bug1,bug2,tdvp2"), HD_TDVP_HS
 #      ("0.1,0.05,0.025,0.0125,0.00625"), HD_MAXDIM (128), HD_TOLB (1e-6), HD_TOLT (1e-8), HD_RSVD
-#      ("adaptive"), HD_KRYLOV ("lanczos"), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
+#      ("rank_adaptive"), HD_KRYLOV ("lanczos"), HD_KRYLOV_RANK_RATIO (1.0; 0 = sequential Krylov
+#      selection), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
 #      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_WARMUP (1),
 #      HD_FIELD_TIMES ("" = none).
 
@@ -55,8 +56,14 @@ const TDVP_STEPS = env_list("HD_TDVP_HS", "0.1,0.05,0.025,0.0125,0.00625")
 const MAXDIM = env_int("HD_MAXDIM", 128)
 const TOL_BASIS = env_float("HD_TOLB", 1e-6)
 const TOL_TRUNC = env_float("HD_TOLT", 1e-8)
-const RSVD_MODE = Symbol(env_string("HD_RSVD", "adaptive"))
+# The basis settings (USER 11-28: the RSVD is the adaptive ranked RSVD and the local Krylov the
+# ranked adaptive residual Krylov): `mode = :rank_adaptive`, and the Krylov directions ranked at
+# `krylov_rank_tol = HD_KRYLOV_RANK_RATIO * tol_basis` in the step's own units (the step-scaled
+# `tol_basis` of `qtt_step_tolerance`, as `qtt_bug_step!` scales it). HD_KRYLOV_RANK_RATIO=0 selects
+# sequentially; HD_RSVD=adaptive is the holdout-certified controller of the 11-16 runs.
+const RSVD_MODE = Symbol(env_string("HD_RSVD", "rank_adaptive"))
 const KRYLOV_MODE = Symbol(env_string("HD_KRYLOV", "lanczos"))
+const KRYLOV_RANK_RATIO = env_float("HD_KRYLOV_RANK_RATIO", 1.0)
 # the selection's acceptance as a share of the bond's sample allowance (DDQRExpansion's defaults)
 const EXPANSION = DDQRExpansion(;
     mode = RSVD_MODE,
@@ -175,6 +182,8 @@ function arm_step(arm, flow)
         parallel = parallel,
         expansion = EXPANSION,
         bond_ceiling_factor = CEILING_FACTOR,
+        # forwarded unscaled to cbe_bug_step!, so scaled here like the step's tol_basis
+        krylov_rank_tol = KRYLOV_RANK_RATIO * qtt_step_tolerance(TOL_BASIS, h, arm.order),
     )
 end
 
@@ -321,7 +330,8 @@ println(
     "$TOL_TRUNC, threads $(Threads.nthreads()), arms ",
     join([arm.label for arm in ARMS], ", "),
     RUN_TDVP ? ", TDVP2 steps $TDVP_STEPS" : "",
-    ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE (acceptance ",
+    ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE ranked at ",
+    "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
     "$(EXPANSION.acceptance_factor), holdout $(EXPANSION.holdout_width), tail ",
     "$(EXPANSION.tail_factor), cap selection $(EXPANSION.cap_selection), ceiling factor ",
     "$(something(CEILING_FACTOR, "default")))",

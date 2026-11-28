@@ -9,9 +9,10 @@
 # (`truncate_recursive!`: `tol_trunc / (sqrt(root - 1) + sqrt(L - root))` per cut), so the bond
 # growth is graded against the rank the state actually needs, not against another integrator.
 #
-# Settings are cbe_bug_step!'s defaults except the ones below (production step: closure_checks off,
-# fold_omega on for order > 1, DDQRExpansion() and the :bond work ceiling). Knobs under test are
-# passed only when set, so an unset knob is the engine default.
+# Settings are cbe_bug_step!'s defaults (closure_checks off, fold_omega on for order > 1, the :bond
+# work ceiling) except the basis settings of the study: the adaptive ranked RSVD
+# (`DDQRExpansion(mode = :rank_adaptive)`) and the ranked adaptive residual Krylov (`krylov_rank_tol =
+# tol_basis`). Knobs under test are passed only when set, so an unset knob is the engine default.
 #
 # Timing discipline: every arm runs after a short warm-up of the same arm at L = 8 (compilation
 # excluded), all arms in ONE process, so their wall-clock ratios come from the same node. Use
@@ -22,7 +23,8 @@
 # Usage (repository root): julia --project benchmarks/QMB/ClosedSystem/xx_higher_order_cost.jl OUT
 # Environment: HO_L=20 HO_T=10 HO_ORDERS="1,2,3,4" HO_DTS="0.1" HO_TOL=1e-4 HO_TRUNC=1e-5
 #              HO_MAXDIM=256 HO_SAMPLE_EVERY=5 HO_TDVP2=0|1 HO_PROFILE=0|1
-#              knobs (unset = default): HO_FRONTIER_TOL HO_KRYLOV_RANK_TOL HO_CEILING_FACTOR
+#              HO_RSVD=rank_adaptive HO_KRYLOV_RANK_RATIO=1 (0 = sequential Krylov selection)
+#              knobs (unset = default): HO_FRONTIER_TOL HO_CEILING_FACTOR
 # Writes OUT/steps.csv (one row per arm and step) and, with HO_PROFILE=1, OUT/profile_<arm>.txt.
 
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB, BondUpdateGalerkin.Baselines
@@ -46,20 +48,32 @@ const PROFILE_RUN = get(ENV, "HO_PROFILE", "0") == "1"
 const ROOT_TOL = 1e-10
 const WARMUP_LENGTH = 8
 const WARMUP_STEPS = 2
+# The study's basis settings (USER 11-28: for every method the RSVD is the adaptive ranked RSVD and
+# the local Krylov the ranked adaptive residual Krylov): `DDQRExpansion(mode = :rank_adaptive)`,
+# and the residual-integral adaptive stop with its directions ranked at `krylov_rank_tol =
+# HO_KRYLOV_RANK_RATIO * tol_basis`. `HO_RSVD=rank_tail HO_KRYLOV_RANK_RATIO=0` is the engine default.
+const RSVD_MODE = Symbol(get(ENV, "HO_RSVD", "rank_adaptive"))
+const KRYLOV_RANK_RATIO = parse(Float64, get(ENV, "HO_KRYLOV_RANK_RATIO", "1"))
+const EXPANSION = DDQRExpansion(mode = RSVD_MODE)
 
 # Knobs under test: an unset variable passes nothing, so the engine default applies.
 function knob_keywords()
     settings = Pair{Symbol,Any}[]
     haskey(ENV, "HO_FRONTIER_TOL") &&
         push!(settings, :frontier_tol => parse(Float64, ENV["HO_FRONTIER_TOL"]))
-    haskey(ENV, "HO_KRYLOV_RANK_TOL") &&
-        push!(settings, :krylov_rank_tol => parse(Float64, ENV["HO_KRYLOV_RANK_TOL"]))
     haskey(ENV, "HO_CEILING_FACTOR") &&
         push!(settings, :bond_ceiling_factor => parse(Float64, ENV["HO_CEILING_FACTOR"]))
     return (; settings...)
 end
 const KNOBS = knob_keywords()
-const KNOB_LABEL = isempty(KNOBS) ? "defaults" : join(("$key=$value" for (key, value) in pairs(KNOBS)), ";")
+const KNOB_LABEL = join(
+    [
+        "rsvd=$RSVD_MODE",
+        "krylov_rank_ratio=$KRYLOV_RANK_RATIO",
+        ("$key=$value" for (key, value) in pairs(KNOBS))...,
+    ],
+    ";",
+)
 
 # ── exact free-fermion reference ──────────────────────────────────────────────────────────
 
@@ -202,6 +216,8 @@ function run_arm(io, method, order, dt, chain_length, step_count)
                 tol_basis = BASIS_TOL,
                 tol_trunc = TRUNC_TOL,
                 tol_root = ROOT_TOL,
+                expansion = EXPANSION,
+                krylov_rank_tol = KRYLOV_RANK_RATIO * BASIS_TOL,
                 KNOBS...,
             )
         else
