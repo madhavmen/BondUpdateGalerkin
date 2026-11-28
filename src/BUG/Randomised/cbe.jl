@@ -306,6 +306,13 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # step later; unitary steps keep :unit exactly. Experimental, default off: on a stiff dense
     # heat Laplacian it is 1.2-80x below the true local error (`_kry_weight`).
     krylov_weight::Symbol = :unit
+    # What a RANKED local Krylov stage (`krylov_rank_tol > 0`) of the state's chain ranks
+    # (`KRYLOV_CANDIDATES`, `_krylov_enrich`). :chain: the chain's vectors at their weights.
+    # :trajectory: the same chain and stop, but the principal directions of the local solution it
+    # converged to, over the step (L2 in time) and at its end (`_trajectory_candidates`); a stiff
+    # dissipative step then keeps the directions its solution holds, not the decayed ones the
+    # polynomial chain passes through. Experimental, default off. Closure frontiers keep :chain.
+    krylov_candidates::Symbol = :chain
     # true: the half-sweeps also run this CBE on every local Krylov direction whose weight exceeds
     # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
     # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
@@ -337,6 +344,7 @@ krylov_controls(policy::DDQRExpansion) = (
     recurrence = policy.krylov_mode === :auto ? :arnoldi : policy.krylov_mode,
     fixed_depth = policy.krylov_fixed_depth,
     weight_rule = policy.krylov_weight,
+    candidate_rule = policy.krylov_candidates,
 )
 
 expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
@@ -367,6 +375,21 @@ function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
     policy.krylov_weight === :propagated &&
         policy.krylov_cbe_forward &&
         throw(ArgumentError("krylov_weight = :propagated does not combine with krylov_cbe_forward"))
+    policy.krylov_candidates in KRYLOV_CANDIDATES || throw(
+        ArgumentError(
+            "krylov_candidates must be one of $(KRYLOV_CANDIDATES), " *
+            "got $(policy.krylov_candidates)",
+        ),
+    )
+    # A chain fed forward runs on a growing space: its Hessenberg mixes the operators it ran on, so
+    # it holds no one trajectory.
+    policy.krylov_candidates === :trajectory &&
+        policy.krylov_cbe_forward &&
+        throw(
+            ArgumentError(
+                "krylov_candidates = :trajectory does not combine with krylov_cbe_forward",
+            ),
+        )
     # The batched CBE runs after the chain, so it has nothing to feed forward.
     policy.krylov_cbe_forward &&
         (!policy.krylov_cbe || policy.krylov_cbe_batch) &&

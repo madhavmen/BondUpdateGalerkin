@@ -33,6 +33,16 @@ Laplacian it is 1.2-80x below the true error (the chain stops early and misses i
 although the true propagation factor would make the bound nearly sharp (`test_krylov_weights.jl`).
 On a unitary step it is the unit weight bit for bit.
 
+A ranked stage (`krylov_rank_tol > 0`) ranks the chain's vectors at their weights
+(`krylov_candidates = :chain`, default). `krylov_candidates = :trajectory` (experimental, default
+off) runs the same chain and stop on the state's seed but ranks the principal directions of the
+local solution `V_k exp(s tau H_k) e_1` it converged to, in `L2(0, 1)` and at the step's end
+(`_trajectory_snapshots`, `_trajectory_candidates`). On a stiff dissipative step the polynomial
+chain passes through many directions of modes that decay within the step; the trajectory keeps
+only what the solution holds. In a dense two-mode model of the stiff 2D heat step (nu 1e-2, h
+0.1-0.5, tol 1e-6 / 1e-8) the frames were 2.5-4.5x narrower at errors within the tolerance. The
+closure frontiers keep `:chain`.
+
 ## The work ceiling
 
 Every DD-QR CBE and local Krylov stage of bond `b` is capped (`cbe_bug_step!`'s
@@ -56,8 +66,8 @@ quench needs; `work_ceiling_rule = :maxdim` (one ceiling `d*maxdim`) avoids it.
 |---|---|
 | `basis_budget.jl` | `AdaptiveBudget` (the three tolerances), `TOL_DEFAULTS`, `basis_allocation`/`BasisAllocation` (how `tol_basis` is split over bonds and tests), `indicator`, the work ceiling (`work_ceiling`, `bond_work_ceilings`, `WorkCeiling`), and the ledger: `AdaptiveLedger`, `merge_ledger!`, `budget_status`, `budget_diagnostic`, `_log_bond!`. |
 | `basis_expansion.jl` | The `BasisExpansion` interface the sweeps call: `expand_frame`, `sketch_closures`, `folded_sketch_closures`, `sampled_leak`; for the local Krylov directions the traits `expands_krylov_directions`, `batches_krylov_directions`, `partners_opposite_frame`, `forwards_krylov_directions` and the batched `expand_frame_directions`. `BUG/Randomised` supplies the `DDQRExpansion` methods. |
-| `krylov_enrichment.jl` | The half-sweep Krylov stage (Tests C/D): the step weight of a Krylov direction (`_kry_weight`, a residual integral), `_extend_frame`, `_append_ranked` (for `krylov_rank_tol > 0`), `_krylov_enrich`, and `_record_krylov!`. |
-| `krylov_recurrence.jl` | The choice of local recurrence `_krylov_enrich` drives (`_krylov_basis`, `KRYLOV_RECURRENCES`), the stopping weights (`KRYLOV_WEIGHTS`, the deferred score of `:propagated`), the shared stopping rule `_krylov_stop` and inner products. |
+| `krylov_enrichment.jl` | The half-sweep Krylov stage (Tests C/D): the step weight of a Krylov direction (`_kry_weight`, a residual integral), `_extend_frame`, `_append_ranked` (for `krylov_rank_tol > 0`), the trajectory candidates (`_trajectory_snapshots`, `_trajectory_candidates`), `_krylov_enrich`, and `_record_krylov!`. |
+| `krylov_recurrence.jl` | The choice of local recurrence `_krylov_enrich` drives (`_krylov_basis`, `KRYLOV_RECURRENCES`), the stopping weights (`KRYLOV_WEIGHTS`, the deferred score of `:propagated`), the ranked stage's candidates (`KRYLOV_CANDIDATES`), the shared stopping rule `_krylov_stop` and inner products. |
 | `krylov_lanczos.jl` | `_lanczos_chain`: three-term Lanczos, Hermitian one-site generators only (the default on a Hermitian step). |
 | `krylov_arnoldi.jl` | `_arnoldi_chain`: CGS2 Arnoldi, any generator (the default when `hermitian = false`), and the chain whose space grows while it runs (`rebase`: the in-chain CBE fed forward, `krylov_cbe_forward`). |
 | `krylov_closure_frames.jl` | The order-p closure's frames (`KLFrames`), their environment caches, `KrylovFrontier`, `frames_from_state`, the projections of the state and its frontiers onto the frames. |

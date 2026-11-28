@@ -6,7 +6,7 @@
 
 """
     _lanczos_chain(unit_seed, applyH, tau, allowance, score; maxdepth, amp, state_seed, fixed_depth)
-        -> (basis, weights, n_h1, closed, capped)
+        -> (basis, weights, n_h1, closed, capped, hessenberg)
 
 Three-term Hermitian Lanczos from the unit seed `unit_seed`, for the one-site effective H. The
 DD/frame projector is applied in `score`, not in `applyH`, so it does not break the Hermitian
@@ -140,7 +140,15 @@ function _lanczos_chain(
         pending_closed === nothing ? (capped = true) : (closed = pending_closed)
     end
     closed || (capped = true)                    # depth bound with weight left
-    return (basis = vs, weights = weights, n_h1 = n_h1, closed = closed, capped = capped)
+    # every step completes its diagonal (and the tridiagonal entries above it): H_{n_h1}
+    return (
+        basis = vs,
+        weights = weights,
+        n_h1 = n_h1,
+        closed = closed,
+        capped = capped,
+        hessenberg = Hm[1:n_h1, 1:n_h1],
+    )
 end
 
 """

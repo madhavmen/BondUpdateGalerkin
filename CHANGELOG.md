@@ -7,6 +7,17 @@ minor version may change the public API.
 
 ### Added (experimental, default off: no numerical change)
 
+- `DDQRExpansion(krylov_candidates = :trajectory)`: a ranked local Krylov stage
+  (`krylov_rank_tol > 0`) of the state's chain ranks the principal directions of the local solution
+  the chain converged to (`L2` over the step plus its end point; `_trajectory_candidates`) instead
+  of the chain's vectors; same chain, stop, Tests C/D and tail rule. Diagnosis (stiff 2D heat, L =
+  16, nu 1e-2 / 1e-3, h 0.1-0.5, per-stage frame attribution `basis_stages`): the half-sweep local
+  Krylov adds 290-613 directions per step, frames 108-256 against chi 19-33; CBE and the closure
+  frontiers add little. A dense two-mode model of the same step gave 2.5-4.5x narrower frames at
+  errors within `tol_basis`. Not yet graded on the QTT step. Refused with `krylov_cbe_forward` and
+  without a ranked stage; closure frontiers keep `:chain`. The recurrences also return their
+  Hessenberg. Test: `test_krylov_trajectory.jl`.
+
 - `DDQRExpansion(krylov_weight = :propagated)`: the local Krylov stopping weight with the
   defect's propagation over the rest of the step estimated by `||exp((1-s) tau H_{k+1})
   e_{k+1}||` (at most 1) instead of bounded by 1, each direction scored one step later. Unitary

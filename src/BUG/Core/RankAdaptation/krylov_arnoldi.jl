@@ -5,7 +5,7 @@
 
 """
     _arnoldi_chain(unit_seed, applyH, tau, allowance, score; maxdepth, amp, state_seed, fixed_depth,
-                   rebase) -> (basis, weights, n_h1, closed, capped)
+                   rebase) -> (basis, weights, n_h1, closed, capped, hessenberg)
 
 Arnoldi from the unit seed `unit_seed`: each new vector is orthogonalised against EVERY previous
 one (CGS2), weighed by `amp` times its residual integral (`_kry_weight`) and offered to `score`;
@@ -111,5 +111,13 @@ function _arnoldi_chain(
         pending_closed === nothing ? (capped = true) : (closed = pending_closed)
     end
     closed || (capped = true)                    # depth bound with weight left
-    return (basis = vs, weights = ws, n_h1 = nh, closed = closed, capped = capped)
+    # every step completes its column: H_{nh} (a rebased chain's mixes the operators it ran on)
+    return (
+        basis = vs,
+        weights = ws,
+        n_h1 = nh,
+        closed = closed,
+        capped = capped,
+        hessenberg = Hm[1:nh, 1:nh],
+    )
 end

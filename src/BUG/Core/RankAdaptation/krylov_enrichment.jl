@@ -261,6 +261,86 @@ function _append_ranked(frame, candidates, side::Symbol, allowance::Float64, wor
 end
 
 """
+    _trajectory_snapshots(hessenberg, tau; state_seed = true) -> Matrix{ComplexF64}
+
+The local solution's trajectory in the chain's basis, as a matrix `C` whose Gram `C C'` is
+`int_0^1 c(s) c(s)' ds + c(1) c(1)'`, `c(s) = exp(s tau H_k) e_1`: one column per composite
+Simpson node (scaled by the root of its weight, on the panels of [`_residual_integral`](@ref)) and
+the endpoint `c(1)` at weight one. Normalised as [`_kry_weight`](@ref): relative to the state's own
+growth `||c(1)||` for a non-unitary state seed, absolute otherwise. The spectrum's largest real
+part `sigma` is shifted out of every exponential and added back per column.
+"""
+function _trajectory_snapshots(
+    hessenberg::AbstractMatrix,
+    tau::ComplexF64;
+    state_seed::Bool = true,
+)
+    generator = tau .* hessenberg
+    unitary = _is_skew(generator)
+    sigma = unitary ? 0.0 : maximum(real, eigvals(generator))
+    shifted = generator - sigma * I
+    intervals = 2 * clamp(ceil(Int, 2 * opnorm(shifted, 1)), 8, _RESIDUAL_MAX_PANELS)
+    spacing = 1.0 / intervals
+    start = zeros(ComplexF64, size(generator, 1))
+    start[1] = 1
+    # log of the normalisation: e^sigma ||exp(shifted) e_1|| for a decaying or growing state seed
+    log_end =
+        unitary || !state_seed ? 0.0 :
+        sigma + log(max(norm(exp(shifted) * start), floatmin(Float64)))
+    propagator = exp(spacing .* shifted)
+    snapshots = Matrix{ComplexF64}(undef, length(start), intervals + 2)
+    column = start                               # exp(s * shifted) e_1, from s = 0
+    for node = 0:intervals
+        node > 0 && (column = propagator * column)
+        simpson_weight = node == 0 || node == intervals ? 1.0 : (isodd(node) ? 4.0 : 2.0)
+        log_scale = 0.5 * log(simpson_weight * spacing / 3) + node * spacing * sigma - log_end
+        snapshots[:, node+1] = exp(log_scale) .* column
+    end
+    # `column` is exp(shifted) e_1: the endpoint at weight one
+    snapshots[:, end] = exp(sigma - log_end) .* column
+    return snapshots
+end
+
+"""
+    _trajectory_candidates(basis, hessenberg, tau, amp, allowance; state_seed = true) -> Vector
+
+The candidates of `krylov_candidates = :trajectory`: the principal directions of the local
+solution `V_k c(s)` the chain converged to, over the step and at its end. With the SVD
+`C = W S Q'` of [`_trajectory_snapshots`](@ref)'s matrix (`V_k = basis[1:k]`, `k = size(hessenberg,
+1)`), candidate `j` is `amp s_j V_k w_j`, for every `amp s_j` above `allowance` (the per-direction
+rule the chain's candidates follow). Their direct sum's Gram is `V_k C C' V_k'`: the ranked
+selection then keeps the frame directions that hold the trajectory in `L2(0, 1)` and the endpoint,
+each to the allowance, rather than every Krylov vector the polynomial approximation of
+`exp(tau H)` passed through -- on a stiff dissipative step most of those carry decayed modes.
+"""
+function _trajectory_candidates(
+    basis,
+    hessenberg::AbstractMatrix,
+    tau::ComplexF64,
+    amp::Float64,
+    allowance::Float64;
+    state_seed::Bool = true,
+)
+    depth = size(hessenberg, 1)
+    depth == 0 && return Any[]
+    factor = svd(_trajectory_snapshots(hessenberg, tau; state_seed = state_seed))
+    candidates = Any[]
+    for (direction, value) in enumerate(factor.S)
+        amp * value > allowance || break         # the singular values descend
+        coefficients = (amp * value) .* factor.U[:, direction]
+        combination =
+            depth == 1 ? coefficients[1] * basis[1] :
+            _minus_combination(
+                coefficients[1] * basis[1],
+                view(basis, 2:depth),
+                -view(coefficients, 2:depth),
+            )
+        push!(candidates, _kconc(combination))
+    end
+    return candidates
+end
+
+"""
     _krylov_enrich(seed, applyH, start_frame, side, tau, alloc; workcap = 0,
                    maxdepth = _KRY_MAXDEPTH, amp = 1.0, state_seed = true)
         -> (frame, stats)
@@ -294,6 +374,12 @@ the ranked rule only collects; at the end every candidate is projected out of th
 grew (a candidate measured before a later CBE may overlap its directions), and the ranked
 selection appends to that frame. Without a CBE the frame stays `start_frame` and the candidates
 are already outside it.
+
+`candidate_rule = :trajectory` (`DDQRExpansion(krylov_candidates)`; ranked stages of the state's
+own chains only, `state_seed = true`: a closure frontier keeps `:chain`) runs the same chain with
+the same stop and Tests C/D, but offers the ranked selection the principal directions of the
+local solution it converged to ([`_trajectory_candidates`](@ref)), projected out of the final
+frame, instead of its vectors. `:chain` is bitwise the rule above.
 """
 function _krylov_enrich(
     seed,
@@ -311,12 +397,17 @@ function _krylov_enrich(
     expand_direction = nothing,
     rebase = nothing,
     weight_rule::Symbol = :unit,
+    candidate_rule::Symbol = :chain,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
+    candidate_rule in KRYLOV_CANDIDATES ||
+        throw(ArgumentError("unknown local Krylov candidates: $candidate_rule"))
     perp = side === :left ? perp_component : perp_component_right
     fl = side === :left ? 3 : 1
     allow = alloc.krylov
     ranked = alloc.krylov_rank > 0
+    # the ranked stage of the state's own chain takes the trajectory's directions after the chain
+    trajectory = ranked && state_seed && candidate_rule === :trajectory
     # the ranked rule's collected residuals, and how many came from Test D directions
     candidates, n_test_d_candidates = Any[], 0
     frame = start_frame
@@ -332,7 +423,7 @@ function _krylov_enrich(
         eta > allow || return true
         if ranked
             # only the in-chain CBE grows `frame` here; the ranking happens after the chain
-            push!(candidates, TLArray(weight * residual))
+            trajectory || push!(candidates, TLArray(weight * residual))
             first || (n_test_d_candidates += 1)
             return true
         end
@@ -374,11 +465,22 @@ function _krylov_enrich(
         weight_rule = weight_rule,
     )
     capped = kb.capped
+    # the trajectory's directions lie in the chain's span, not outside the frame: projected below
+    trajectory && (
+        candidates = _trajectory_candidates(
+            kb.basis,
+            kb.hessenberg,
+            _unit_time(tau),
+            amp,
+            allow;
+            state_seed = state_seed,
+        )
+    )
     # increase the frame with augmented state
     if ranked
         # Measured against the frame the in-chain CBE grew, not the frame each candidate saw.
         pool =
-            frame === start_frame ? candidates :
+            frame === start_frame && !trajectory ? candidates :
             [TLArray(perp(frame, candidate)) for candidate in candidates]
         frame, ranked_added, fits = _append_ranked(frame, pool, side, alloc.krylov_rank, workcap)
         # `added` and `added_d` hold only the in-chain CBE's directions so far
