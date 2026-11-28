@@ -28,9 +28,12 @@ same directions; Lanczos needs one inner product per step instead of CGS2 agains
 ## The work ceiling
 
 Every DD-QR CBE and local Krylov stage of bond `b` is capped (`cbe_bug_step!`'s
-`work_ceiling_rule`, default `:bond`) at `min(ceil(1.2 d D_b), d*maxdim)`, `D_b` the bond's
-dimension at the start of the step (`bond_work_ceilings`, `DEFAULT_BOND_CEILING_FACTOR`). It held on
-the XX domain wall with no violations and no bond-dimension bloat. The stages share the room above
+`work_ceiling_rule`, default `:bond`) at `min(ceil(f d D_b), d*maxdim)`, `D_b` the bond's
+dimension at the start of the step (`bond_work_ceilings`), with `f = 1.2 max(1, p - 1)` at order `p`
+(`default_bond_ceiling_factor`, `DEFAULT_BOND_CEILING_FACTOR`). At 1.2 it held on the XX domain
+wall with no violations and no bond-dimension bloat up to order 2; the closure frontiers of orders 3
+and 4 need the larger factor (at 1.2 they stopped at the ceiling and the order was lost at dt >= 0.2).
+The stages share the room above
 `D_b`: the bond expansion runs first and may fill only half of it (`expansion_ceiling`,
 `EXPANSION_ROOM_SHARE`), so the local Krylov directions and the closure frontiers that follow keep
 room (an expansion that selects many directions otherwise starves both: damped GP, L = 16, error

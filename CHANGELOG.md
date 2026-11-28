@@ -5,6 +5,16 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Changed (numerical behaviour: the default work ceiling follows the order)
+
+- `bond_ceiling_factor = nothing` under `work_ceiling_rule = :bond` is
+  `default_bond_ceiling_factor(order) = 1.2 max(1, order - 1)` (was 1.2 at every order): 1.2 up to
+  order 2 (unchanged), 2.4 at order 3, 3.6 at order 4. The closure frontiers grow the frames under
+  the same ceiling as the half-sweeps; at 1.2 the order-3 and -4 frontiers stopped at it and added
+  nothing, so on the XX domain wall (L = 20, T = 10, adaptive ranked RSVD, ranked Krylov) their
+  error at dt 0.2 / 0.4 equalled order 2's (5.5e-5 / 4.6e-4). Factors 2 and 4 gave 4e-6 (order 3,
+  dt 0.2) and 1e-6 (order 4, dt 0.4) at the same wall time and final rank (job 18274721).
+
 ### Fixed (numerical behaviour: the per-bond work ceiling)
 
 - The bond expansion of a half-sweep may fill only half of a bond's room above its start rank

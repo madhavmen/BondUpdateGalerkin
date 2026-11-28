@@ -458,9 +458,9 @@ work_ceiling(maxdim::Int, bond_rank::Int, site_dim::Int = 2) =
     max(site_dim * maxdim, site_dim * bond_rank, 1)
 
 """
-`cbe_bug_step!`'s `bond_ceiling_factor` under its default `work_ceiling_rule = :bond`: frames up
-to `min(ceil(1.2*d*D_b), d*maxdim)`. The most efficient cap measured on the U(1) XX domain wall
-(`benchmarks/XXT5/results/dw_L64`: no cap violations, no chi bloat).
+The base of `cbe_bug_step!`'s `bond_ceiling_factor` under `work_ceiling_rule = :bond`: frames up to
+`min(ceil(1.2*d*D_b), d*maxdim)` up to order 2 (XX domain wall `dw_L64`: no chi bloat), scaled
+with the order by `default_bond_ceiling_factor` so the closure frontiers keep room.
 """
 const DEFAULT_BOND_CEILING_FACTOR = 1.2
 

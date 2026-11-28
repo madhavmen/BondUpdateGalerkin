@@ -58,8 +58,9 @@ function cbe_bug_step!(
     krylov_rank_tol::Float64 = 0.0,
     # The working-rank ceiling of every DD-QR CBE and local Krylov stage. `:bond` (default):
     # `min(ceil(f*d*D_b), d*maxdim)` at bond `b`, from its dimension at the start of the step
-    # (`bond_work_ceilings`), `f = bond_ceiling_factor`; `nothing` is `f = 1.2` (the XX default,
-    # `benchmarks/XXT5/results/dw_L64`), an explicit `0` is `min(2*d*D_b, d*maxdim)`. The bond
+    # (`bond_work_ceilings`), `f = bond_ceiling_factor`; `nothing` is the order's factor
+    # `default_bond_ceiling_factor(order)`, `1.2 max(1, order - 1)` (1.2 up to order 2, the XX
+    # default), an explicit `0` is `min(2*d*D_b, d*maxdim)`. The bond
     # expansion fills at most half the room above `D_b` (`expansion_ceiling`); the Krylov stage
     # and the closure frontiers get the rest.
     # `:maxdim`: one ceiling `max(d*maxdim, d*D_max)` for every bond (`work_ceiling`).

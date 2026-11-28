@@ -9,7 +9,8 @@
 #     from either form; `expansion_ceiling` values;
 #   - from a product state the frames and bonds stay within ceil(1.2 d) by default, 2d at f = 0,
 #     and D_work is the largest ceiling;
-#   - from an entangled state, orders 2 and 3: the default is `:bond` at 1.2 bitwise, every frame
+#   - `default_bond_ceiling_factor` per order (1.2, 1.2, 2.4, 3.6 for orders 1-4);
+#   - from an entangled state, orders 2 and 3: the default is `:bond` at the order's factor bitwise, every frame
 #     within its bond's ceiling, a stage no wider than under the global rule;
 #   - the maxdim side binding: frames within min(2 d D_b, d*maxdim), so a bond at maxdim still
 #     has room, while the state is cut to maxdim; the factor 1.2 against 2d;
@@ -19,7 +20,7 @@
 
 using Test, LinearAlgebra
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB
-import BondUpdateGalerkin.BUG: _cap_at, expansion_ceiling
+import BondUpdateGalerkin.BUG: _cap_at, expansion_ceiling, default_bond_ceiling_factor
 
 include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
 
@@ -43,6 +44,8 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         @test expansion_ceiling(11, 10) == 11
         @test expansion_ceiling(10, 10) == 10    # no room
         @test expansion_ceiling(0, 7) == 0       # no ceiling
+        # the default factor follows the order: room for the order-p closure frontiers
+        @test default_bond_ceiling_factor.(1:4) ≈ [1.2, 1.2, 2.4, 3.6]
     end
 
     set_symmetry!(:U1)
@@ -97,11 +100,14 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
     for order in (2, 3)
         @testset "order $order: per-bond vs global ceiling" begin
             default_rule = ceiling_step(; order = order)
-            explicit_default =
-                ceiling_step(; order = order, work_ceiling_rule = :bond, bond_ceiling_factor = 1.2)
+            explicit_default = ceiling_step(;
+                order = order,
+                work_ceiling_rule = :bond,
+                bond_ceiling_factor = default_bond_ceiling_factor(order),
+            )
             global_rule = ceiling_step(; order = order, work_ceiling_rule = :maxdim)
             per_bond = ceiling_step(; order = order, twice_site...)
-            # `:bond` at 1.2 is the default, bitwise
+            # `:bond` at the order's factor (1.2 at order 2, 2.4 at order 3) is the default, bitwise
             @test norm(dense_state(explicit_default.state) - dense_state(default_rule.state)) == 0
             @test all(per_bond.widths .<= ceilings)
             @test all(bond_dims(per_bond.state) .<= ceilings)
@@ -122,7 +128,12 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
 
     @testset "the adaptive expansion fills at most its share of the room (order $order)" for order in
                                                                                              (2, 3)
-        default_ceilings = bond_work_ceilings(start_bonds, site_dim, 64; factor = 1.2)
+        default_ceilings = bond_work_ceilings(
+            start_bonds,
+            site_dim,
+            64;
+            factor = default_bond_ceiling_factor(order),
+        )
         shares = expansion_ceiling.(default_ceilings, start_bonds) .- start_bonds
         state = copy(start_state)
         info = cbe_bug_step!(

@@ -4,6 +4,19 @@
 # calls them in the order they appear here.
 
 """
+    default_bond_ceiling_factor(order) -> Float64
+
+`cbe_bug_step!`'s `bond_ceiling_factor = nothing` under the default `work_ceiling_rule = :bond`:
+`DEFAULT_BOND_CEILING_FACTOR * max(1, order - 1)`, so 1.2 up to order 2, 2.4 at order 3 and 3.6 at
+order 4. Every closure frontier `j = 1..order-1` grows the frames under the same per-bond ceiling as
+the half-sweeps, so a higher order needs more room. MEASURED (XX domain wall, L = 20, T = 10, the
+adaptive ranked RSVD and ranked Krylov, job 18274721): at 1.2 for every order the order-3 and -4
+frontiers stopped at the ceiling and their error equalled order 2's (4.6e-4 at dt 0.4); factors 2 / 4
+gave 1.9e-5 / 1e-6 at order 4, at the same wall time and final rank.
+"""
+default_bond_ceiling_factor(order::Integer) = DEFAULT_BOND_CEILING_FACTOR * max(1, order - 1)
+
+"""
     _resolve_step_options(psi, mpo, root, parallel, kls; kwargs...) -> NamedTuple
 
 Check `cbe_bug_step!`'s keywords against each other (in the order the step always checked them, so
@@ -59,10 +72,11 @@ function _resolve_step_options(
         something(tol_expv, TOL_DEFAULTS.expv),
     )
     order >= 1 || throw(ArgumentError("order must be >= 1, got $order"))
-    # `nothing`: 1.2 under the default `:bond` rule, 0 (each rule's own default) under the others.
+    # `nothing`: the order's factor under the default `:bond` rule (`default_bond_ceiling_factor`),
+    # 0 (each rule's own default) under the others.
     bond_ceiling_factor = something(
         bond_ceiling_factor,
-        work_ceiling_rule === :bond ? DEFAULT_BOND_CEILING_FACTOR : 0.0,
+        work_ceiling_rule === :bond ? default_bond_ceiling_factor(order) : 0.0,
     )
     fold_omega = something(fold_omega, order > 1 && !exact)
     frontier_tol >= 0 || throw(ArgumentError("frontier_tol must be >= 0, got $frontier_tol"))
