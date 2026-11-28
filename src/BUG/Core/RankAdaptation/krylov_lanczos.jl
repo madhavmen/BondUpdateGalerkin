@@ -41,25 +41,31 @@ function _lanczos_chain(
         image = applyH(vs[lanczos_step])
         image_norm = norm(image)
         n_h1 += 1
-        lanczos_step > 1 && (image = _kconc(image - previous_beta * vs[lanczos_step-1]))
+        # alpha = <v_k, H v_k - beta v_{k-1}>, by linearity (the <v_k, v_{k-1}> term kept), so both
+        # subtractions are one sum (`_minus_combination`)
         alpha = _kinner(vs[lanczos_step], image)
+        lanczos_step > 1 &&
+            (alpha -= previous_beta * _kinner(vs[lanczos_step], vs[lanczos_step-1]))
         abs(imag(alpha)) <= 1e-9 * max(abs(alpha), 1.0) || throw(
             ArgumentError("Lanczos needs a Hermitian one-site generator (imag alpha = $alpha)"),
         )
         Hm[lanczos_step, lanczos_step] = real(alpha)
-        image = _kconc(image - real(alpha) * vs[lanczos_step])
+        image =
+            lanczos_step > 1 ?
+            _kconc(
+                _minus_combination(
+                    image,
+                    (vs[lanczos_step-1], vs[lanczos_step]),
+                    (previous_beta, real(alpha)),
+                ),
+            ) : _kconc(_minus_combination(image, (vs[lanczos_step],), (real(alpha),)))
         # Very long Hermitian recurrences lose orthogonality to converged Ritz directions ("ghost"
         # Lanczos vectors). Correcting every other column past depth 20 avoids that without CGS2's
         # O(m^2) cost at small depths; a numerical safeguard, not a change of the tolerance.
         if lanczos_step >= 20 && iseven(lanczos_step)
-            correction = nothing
-            for basis_vector in vs
-                coefficient = _kinner(basis_vector, image)
-                correction =
-                    correction === nothing ? coefficient * basis_vector :
-                    correction + coefficient * basis_vector
-            end
-            correction === nothing || (image = _kconc(image - correction))
+            # one classical Gram-Schmidt pass, subtracted in one sum (`_minus_combination`)
+            coefficients = [_kinner(basis_vector, image) for basis_vector in vs]
+            image = _kconc(_minus_combination(image, vs, coefficients))
         end
         beta = norm(image)
         operator_norm = max(operator_norm, abs(real(alpha)) + beta + previous_beta)

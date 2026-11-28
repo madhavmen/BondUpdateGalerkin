@@ -22,6 +22,14 @@ minor version may change the public API.
   selection and the assembly of `U`, `S`, `Vd`; the block factorizations do not depend on `Nkeep`
   and the selection is a stable global sort, so the result is the second SVD's exactly.
   Test: `test/BUG/Core/TensorNetworks/test_svd_rank_rule.jl`.
+- Gram-Schmidt in one sum: the CGS2 passes of the root exponentials (`lanczos_expv`, `_cgs2!`),
+  the local Lanczos and Arnoldi chains and `_cgs2_against` built their correction as a running
+  `correction + c * v`. Telum's `+` is eager (only the scalar factor is a view), so every term
+  materialised a full tensor: `m` per pass where the comments assumed one. `_minus_combination`
+  subtracts `sum_k c_k v_k` in one n-ary sum, and the Lanczos chain's two subtractions per step
+  are one (`alpha` by linearity). The same arithmetic reordered: equal to rounding. Stiff 2D heat
+  (BUG2, nu 1e-2, h 0.1): allocation was 40% of the samples, the pairwise sums 23%, the
+  chain's correction alone 9%. Test: `test_krylov.jl`.
 
 ### Changed (numerical behaviour: the default work ceiling follows the order)
 

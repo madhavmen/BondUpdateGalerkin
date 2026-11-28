@@ -28,6 +28,32 @@ diag_apply(scale) = v -> TLArray(reduce(+, (scale(s) * p for (s, p) in sector_pa
 diag_exact(scale, tau, v) =
     TLArray(reduce(+, (exp(tau * scale(s)) * p for (s, p) in sector_parts(v))))
 
+@testset "Gram-Schmidt in one sum (_minus_combination)" begin
+    # `vector - sum_k c_k basis_k` in one n-ary sum equals the running pairwise sum it replaced
+    # (a reordering: equal to rounding), on block-sparse tensors with more than one sector and
+    # on plain vectors; CGS2 leaves no component along the basis
+    state = mps_sum(domain_wall_state(4), neel_state(4))
+    canonical!(state, 1)
+    frame = bond_frame(state, 1)
+    vector = TLArray(frame.U0 * frame.S0)
+    # sector-dependent scales, so the basis is not parallel to `vector`
+    basis = [
+        TLArray(diag_apply(sector -> offset + hash(sector) % 5)(vector)) for offset in (0.3, -1.1)
+    ]
+    basis = [TLArray(basis_vector / norm(basis_vector)) for basis_vector in basis]
+    coefficients = [0.4 - 0.2im, 1.3 + 0.1im]
+    pairwise = TLArray(vector - (coefficients[1] * basis[1] + coefficients[2] * basis[2]))
+    combined = TLArray(BUG._minus_combination(vector, basis, coefficients))
+    @test norm(TLArray(combined - pairwise)) <= 1e-14 * norm(pairwise)
+    dense_basis = [ComplexF64[1, 0, 0], ComplexF64[0, 1, 0]]
+    @test BUG._minus_combination(ComplexF64[2, 3, 4], dense_basis, coefficients) ≈
+          ComplexF64[2, 3, 4] - coefficients[1] * dense_basis[1] - coefficients[2] * dense_basis[2]
+    orthonormal = [TLArray(vector / norm(vector))]
+    other = TLArray(vector + 0.5 * basis[2])
+    orthogonalised = BUG._cgs2_against(other, orthonormal)
+    @test abs(tensor_inner(orthonormal[1], orthogonalised)) <= 1e-13 * norm(other)
+end
+
 @testset "expv" begin
 
     psi = domain_wall_state(4)

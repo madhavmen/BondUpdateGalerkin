@@ -70,17 +70,33 @@ function _reorthogonalize_near_breakdown(
     return residual, norm(residual)
 end
 
+"""
+    _minus_combination(vector, basis, coefficients)
+
+`vector - sum_k coefficients[k] basis[k]` as ONE n-ary Telum sum: each `coefficient * tensor` is
+a view (the factor is stored, nothing is copied), while Telum's `+` and `-` are eager, so a running
+`correction + coefficient * basis_vector` materialised a full tensor per term (`m` per Gram-Schmidt
+pass instead of one). The same sum in another order, so equal up to rounding. Plain vectors (the
+recurrences' matrix tests) take the dense update.
+"""
+function _minus_combination(vector, basis, coefficients)
+    terms = Vector{Telum.AbstractTLArray}(undef, length(basis) + 1)
+    terms[1] = vector
+    for (slot, basis_vector) in enumerate(basis)
+        terms[slot+1] = (-coefficients[slot]) * basis_vector
+    end
+    return sum(terms)
+end
+_minus_combination(vector::Vector{<:Number}, basis, coefficients) =
+    vector - sum(coefficients[slot] * basis[slot] for slot in eachindex(basis))
+
 "`residual` orthogonalised twice against every vector of the orthonormal `basis` (CGS2)."
 function _cgs2_against(residual, basis; inner = tensor_inner, materialize = TLArray)
+    isempty(basis) && return residual
     for _pass = 1:2
-        correction = nothing
-        for basis_vector in basis
-            coefficient = inner(basis_vector, residual)
-            correction =
-                correction === nothing ? coefficient * basis_vector :
-                correction + coefficient * basis_vector
-        end
-        correction === nothing || (residual = materialize(residual - correction))
+        # classical Gram-Schmidt: every coefficient against the same `residual`
+        coefficients = [inner(basis_vector, residual) for basis_vector in basis]
+        residual = materialize(_minus_combination(residual, basis, coefficients))
     end
     return residual
 end
@@ -273,28 +289,17 @@ function lanczos_expv(
             total += 1
             diag_entry = real(tensor_inner(basis_vector, residual))
             push!(alpha, diag_entry)
-            # Materialise `residual` before the reorth loop: Telum's +/- are lazy, so a symbolic
-            # residual grew by one term per step and made the loop O(k^3 N). Modified Gram-Schmidt
-            # is sequential, so this changes only when each subtraction is evaluated, not the
-            # arithmetic.
-            residual =
-                TLArray(residual + (-diag_entry) * basis_vector + (-offdiag_entry) * basis[end-1])
-            if reorth
-                # One materialisation per pass, not per basis vector. `residual` stays concrete
-                # for the whole pass and only the correction is lazy, so every inner product is
-                # against a fixed `residual`. That makes the pass classical Gram-Schmidt, applied
-                # twice (as stable as MGS).
-                for _pass = 1:2
-                    corr = nothing
-                    for previous in basis
-                        overlap_coeff = tensor_inner(previous, residual)
-                        corr =
-                            corr === nothing ? overlap_coeff * previous :
-                            corr + overlap_coeff * previous
-                    end
-                    corr === nothing || (residual = TLArray(residual - corr))
-                end
-            end
+            # The three-term update in one sum (one materialised tensor, `_minus_combination`).
+            residual = TLArray(
+                _minus_combination(
+                    residual,
+                    (basis_vector, basis[end-1]),
+                    (diag_entry, offdiag_entry),
+                ),
+            )
+            # One materialisation per pass: every inner product is against the same `residual`,
+            # so the pass is classical Gram-Schmidt, applied twice (as stable as MGS).
+            reorth && (residual = _cgs2_against(residual, basis))
         end
 
         vals, vecs = _tridiag_eigen(alpha, betas)
@@ -376,19 +381,17 @@ end
     _cgs2!(hess_matrix, column, basis, vector) -> vector
 
 `vector` orthogonalised against `basis` by classical Gram-Schmidt applied twice, the coefficients
-added to column `column` of `hess_matrix`. One materialisation per pass, as in `lanczos_expv`: a
-symbolic `vector` would make each inner product force a sum one term longer, so `vector` stays
-concrete for the whole pass and only `corr` is lazy.
+added to column `column` of `hess_matrix`. One materialisation per pass (`_minus_combination`),
+every inner product against the same concrete `vector`.
 """
 function _cgs2!(hess_matrix::AbstractMatrix{ComplexF64}, column::Int, basis, vector)
+    isempty(basis) && return vector
     for _pass = 1:2
-        corr = nothing
-        for row = 1:length(basis)
-            overlap_coeff = tensor_inner(basis[row], vector)
-            hess_matrix[row, column] += overlap_coeff
-            corr = corr === nothing ? overlap_coeff * basis[row] : corr + overlap_coeff * basis[row]
+        coefficients = [tensor_inner(basis_vector, vector) for basis_vector in basis]
+        for row in eachindex(coefficients)
+            hess_matrix[row, column] += coefficients[row]
         end
-        corr === nothing || (vector = TLArray(vector - corr))
+        vector = TLArray(_minus_combination(vector, basis, coefficients))
     end
     return vector
 end

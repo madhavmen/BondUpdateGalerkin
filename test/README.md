@@ -21,7 +21,7 @@ never against the code under test.
 | `BUG/Core/Sweeps/` | `test_frames.jl` | The canonical two-site bond snapshot `BondFrame`. |
 | | `test_frontier_compression.jl` | `frontier_tol`: compressed closure frontiers. |
 | `BUG/Core/Interfaces/` | `test_state_conformance.jl` | The state contract, one suite for every state type and symmetry (QTT fields included). |
-| `BUG/Core/LocalSolvers/` | `test_krylov.jl` | The Krylov exponential and the root methods' stability functions. |
+| `BUG/Core/LocalSolvers/` | `test_krylov.jl` | The Krylov exponential and the root methods' stability functions; Gram-Schmidt in one sum (`_minus_combination`) against the pairwise sum, and CGS2. |
 | | `test_krylov_weights.jl` | The Krylov stopping weights against a dense exponential; the root's guarded tail; `_tridiag_eigen`. |
 | `BUG/Core/RankAdaptation/` | `test_basis_budget.jl` | The budget object, the allocation, the work ceiling, the ledger, and refusal of retired keywords. |
 | | `test_bond_work_ceiling.jl` | `work_ceiling_rule = :bond` (default, factor 1.2), the former 2 d D_b and `:maxdim`, and `bond_ceiling_factor`. |

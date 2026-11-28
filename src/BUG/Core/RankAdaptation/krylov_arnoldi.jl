@@ -37,19 +37,18 @@ function _arnoldi_chain(
         image = applyH(vs[end])
         image_norm = norm(image)
         nh += 1
-        # CGS2 against EVERY previous vector, the correction accumulated lazily and subtracted
-        # ONCE per pass: `2m` materialisations per solve instead of `m^2` (a per-vector update
-        # allocated 28.6 GiB per step at L=20, chi=32, d=4). Classical Gram-Schmidt repeated
-        # twice is as stable as modified ("twice is enough"); the coefficients accumulate
-        # across both passes, so column `krylov_step` of `Hm` is the true projection of `H v_k`.
+        # CGS2 against EVERY previous vector, the correction subtracted in ONE sum per pass
+        # (`_minus_combination`): one materialisation per pass, not one per vector (a per-vector
+        # update allocated 28.6 GiB per step at L=20, chi=32, d=4). Classical Gram-Schmidt
+        # repeated twice is as stable as modified ("twice is enough"); the coefficients
+        # accumulate across both passes, so column `krylov_step` of `Hm` is the true projection
+        # of `H v_k`.
         for _pass = 1:2
-            corr = nothing
-            for (row, basis_vector) in pairs(vs)
-                ov = _kinner(basis_vector, image)
-                Hm[row, krylov_step] += ov
-                corr = corr === nothing ? ov * basis_vector : corr + ov * basis_vector
+            coefficients = [_kinner(basis_vector, image) for basis_vector in vs]
+            for row in eachindex(coefficients)
+                Hm[row, krylov_step] += coefficients[row]
             end
-            corr === nothing || (image = _kconc(image - corr))
+            image = _kconc(_minus_combination(image, vs, coefficients))
         end
         residual_norm = norm(image)
         # Invariant subspace: nothing further exists.
