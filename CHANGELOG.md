@@ -27,7 +27,15 @@ minor version may change the public API.
   `test_krylov_trajectory.jl`.
 - `DDQRExpansion(krylov_frontier_candidates = :trajectory)`: the same choice for the ranked chains
   of the order-p closure frontiers (each frontier's local evolution over the step, absolute
-  normalisation). Default `:chain`; refused without a ranked stage. Not yet graded at L = 16.
+  normalisation). Default `:chain`; refused without a ranked stage. Graded at L = 16 with
+  `krylov_candidates = :trajectory` (same settings, one node, against trajectory half-sweeps
+  alone): the root frames follow the rank (nu 1e-2 h 0.1 BUG4 93/102 -> 16/42 over the run
+  against 251/256 -> 96/96; nu 1e-3 h 0.5 75/80 against 212/199), the wall 1.0-2.9x lower
+  everywhere, but the error mixed: 2.7x / 1.3x lower for BUG4 at nu 1e-2 h 0.5 / 0.25, 2.1-2.4x
+  higher for BUG2 at h 0.25 / 0.1 and BUG4 at h 0.1, +34-38% at nu 1e-3 -- so not a default. At
+  matched accuracy against same-node TDVP2 it is the fastest BUG configuration: nu 1e-2
+  1.55-6.2x (BUG4 h 0.5 2.5e-9 in 81 s against TDVP2 2.1e-9 in 125.5 s), nu 1e-3 1.3x (BUG4) and
+  2.8x (BUG2), where both other configurations lose for BUG4 (0.43-0.45x).
 
 - `DDQRExpansion(krylov_weight = :propagated)`: the local Krylov stopping weight with the
   defect's propagation over the rest of the step estimated by `||exp((1-s) tau H_{k+1})
