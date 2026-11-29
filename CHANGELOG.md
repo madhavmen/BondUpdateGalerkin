@@ -35,7 +35,13 @@ minor version may change the public API.
   higher for BUG2 at h 0.25 / 0.1 and BUG4 at h 0.1, +34-38% at nu 1e-3 -- so not a default. At
   matched accuracy against same-node TDVP2 it is the fastest BUG configuration: nu 1e-2
   1.55-6.2x (BUG4 h 0.5 2.5e-9 in 81 s against TDVP2 2.1e-9 in 125.5 s), nu 1e-3 1.3x (BUG4) and
-  2.8x (BUG2), where both other configurations lose for BUG4 (0.43-0.45x).
+  2.8x (BUG2), where both other configurations lose for BUG4 (0.43-0.45x). At a tighter tolerance
+  (same node; the reference runs reproduced their errors exactly, the wall 0-11% lower, one 24%)
+  both trajectory knobs at `tol_basis` 3e-7 beat trajectory half-sweeps alone at 1e-6 in error and
+  wall in all six cases (nu 1e-2 h 0.25 / 0.1, nu 1e-3 h 0.5; BUG2 0.65-0.73x, BUG4 0.38-0.69x the
+  wall). At `tol_basis` 1e-7, `tol_trunc` 1e-9 they reach 3.7e-10 (BUG4) at nu 1e-2 and 1e-3, below
+  the TDVP2 floor (2.1e-9 / 8.2e-10 at `tolt` 1e-12); BUG2 2.2e-9 in 24 s against TDVP2 2.1e-9
+  in 125.5 s (5.2x), and 9.1e-10 in 6.4 s against 8.2e-10 in 16.8 s (2.6x).
 
 - `DDQRExpansion(krylov_weight = :propagated)`: the local Krylov stopping weight with the
   defect's propagation over the rest of the step estimated by `||exp((1-s) tau H_{k+1})
