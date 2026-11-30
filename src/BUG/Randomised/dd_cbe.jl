@@ -164,156 +164,8 @@ end
 
 const _TAG_DD_L, _TAG_DD_R = "cbeQ,L", "cbeQ,R"
 
-"Block `rmt` as a `(rows, d_fl)` matrix: every leg but `fl` fused into rows, `fl` the columns."
-function _block_matrix(rmt::AbstractArray, perm, rows::Int, dfl::Int)
-    return reshape(permutedims(rmt, perm), rows, dfl)
-end
-
-"""
-    _thin_qr(sketch, fl, ref, tag, thr) -> orthonormal_basis or nothing
-
-Orthonormal basis of the span of `sketch`'s leg-`fl` "columns" (fl = 3: columns of the left
-matricisation; fl = 1: rows of the right one), by column-pivoted Householder QR per charge
-sector of leg `fl`. A direction is kept when its pivot `|R_kk|` exceeds `thr` -- an absolute,
-machine-precision-scaled linear-dependence floor, not a physics cutoff; nothing is ranked.
-
-The new leg is built in `ref`'s arrow convention (`align_charge`), so
-`[frame | orthonormal_basis]` direct-sums directly. Abelian symmetries only (the block of a sector
-is then a plain matrix); callers use `_thin_orth_nonabelian` otherwise.
-"""
-_thin_qr(sketch, fl::Int, ref::TLIndex, tag::AbstractString, thr::Float64) =
-    _pivoted_qr_basis(sketch, fl, ref, tag) do factorizations
-        [
-            count(pivot -> abs(pivot) > thr, diag(factorization.R)) for
-            factorization in factorizations
-        ]
-    end
-
-"""
-    _pivoted_qr_basis(choose_ranks, sketch, fl, ref, tag) -> orthonormal_basis or nothing
-
-The sectorwise column-pivoted Householder QR behind [`_thin_qr`](@ref) and the rank-revealing
-selections [`_rrqr_tail_basis`](@ref) and [`_ranked_bases`](@ref). Every sector is factorised
-([`_sector_qr`](@ref)) before any is cut, because a rank rule may compare sectors:
-`choose_ranks(factorizations)` receives the factorisations in sector order and returns how many
-leading columns of each `Q` to keep ([`_qr_columns`](@ref)).
-"""
-function _pivoted_qr_basis(choose_ranks, sketch, fl::Int, ref::TLIndex, tag::AbstractString)
-    sectors = _sector_qr(sketch, fl)
-    sectors === nothing && return nothing
-    ranks = choose_ranks([sector.factorization for sector in sectors])
-    return _qr_columns(sketch, fl, ref, tag, sectors, ranks)
-end
-
-"""
-    _sector_qr(sketch, fl) -> sectors or nothing
-
-One column-pivoted Householder QR per charge sector of `sketch`'s leg `fl`: the sector's blocks
-stacked into one matrix (rows: every other leg; columns: leg `fl`), sectors in first-seen order.
-Each entry holds the sector's `charge`, its block `slots`, their logical `sizes` and `rows`, the
-leg permutation `perm` of the stacking and the `factorization`. `nothing` when no block is
-defined. Abelian symmetries only: the block of a sector is then a plain matrix.
-"""
-function _sector_qr(sketch, fl::Int)
-    leg_count = length(Telum.inds(sketch))
-    others = Tuple(leg for leg = 1:leg_count if leg != fl)
-    labels = Telum.logical_qlabels(sketch)
-    # Group the defined blocks by their charge on leg `fl`, in first-seen order.
-    groups = Dict{Any,Vector{Int}}()
-    order = Any[]
-    for slot in eachindex(labels)
-        sketch.isdefined[slot] || continue
-        charge = labels[slot][fl]
-        haskey(groups, charge) || (groups[charge] = Int[]; push!(order, charge))
-        push!(groups[charge], slot)
-    end
-    isempty(order) && return nothing
-    sectors = []
-    for charge in order
-        slots = groups[charge]
-        # every block in logical leg order (Telum keeps permutation/conjugation/scale deferred)
-        blocks = [_sector_block(sketch, slot) for slot in slots]
-        block_rank = ndims(first(blocks))
-        all(size(first(blocks), axis) == 1 for axis = (leg_count+1):block_rank) || throw(
-            ArgumentError(
-                "_thin_qr: sector multiplicity axes are not trivial -- non-abelian blocks",
-            ),
-        )
-        # Stack the sector's blocks row-wise into one matrix whose columns are leg `fl`.
-        perm = (others..., fl, ((leg_count+1):block_rank)...)
-        columns = size(first(blocks), fl)
-        matrices = [
-            _block_matrix(block, perm, prod(size(block, leg) for leg in others), columns) for
-            block in blocks
-        ]
-        stacked = reduce(vcat, matrices)
-        size(stacked, 1) == 0 && continue
-        push!(
-            sectors,
-            (
-                charge = charge,
-                slots = slots,
-                sizes = map(size, blocks),
-                rows = map(matrix -> size(matrix, 1), matrices),
-                perm = perm,
-                factorization = qr(stacked, ColumnNorm()),
-            ),
-        )
-    end
-    return sectors
-end
-
-"""
-    _qr_columns(sketch, fl, ref, tag, sectors, ranks) -> orthonormal_basis or nothing
-
-The leading `ranks[q]` columns of sector `q`'s `Q` ([`_sector_qr`](@ref)), cut back into
-`sketch`'s blocks with leg `fl` replaced by the kept columns. The new leg is built in `ref`'s
-arrow convention (`align_charge`), so `[frame | orthonormal_basis]` direct-sums directly.
-"""
-function _qr_columns(sketch, fl::Int, ref::TLIndex, tag::AbstractString, sectors, ranks)
-    leg_count = length(Telum.inds(sketch))
-    others = Tuple(leg for leg = 1:leg_count if leg != fl)
-    symmetries = symm(sketch)
-    sketch_dir = Telum.inds(sketch)[fl].dir
-    labels = Telum.logical_qlabels(sketch)
-    kept_labels = similar(labels, 0)
-    kept_slots = Int[]
-    kept_blocks = nothing
-    space = similar(Telum.spaces(sketch)[fl], 0)
-    for (sector, rank_kept) in zip(sectors, ranks)
-        rank_kept == 0 && continue
-        kept_columns = Matrix(sector.factorization.Q)[:, 1:rank_kept]
-        charge = align_charge(symmetries, sector.charge, sketch_dir, ref.dir)
-        push!(space, (charge, rank_kept))
-        # Cut `kept_columns` back into the sector's blocks, row range by row range.
-        row = 0
-        for (slot, block_size, block_rows) in zip(sector.slots, sector.sizes, sector.rows)
-            block = reshape(
-                kept_columns[(row+1):(row+block_rows), :],
-                (
-                    map(leg -> block_size[leg], others)...,
-                    rank_kept,
-                    block_size[(leg_count+1):end]...,
-                ),
-            )
-            row += block_rows
-            logical_block = permutedims(block, invperm(collect(sector.perm)))
-            kept_blocks === nothing && (kept_blocks = typeof(logical_block)[])
-            push!(kept_blocks, logical_block)
-            push!(kept_slots, slot)
-            push!(kept_labels, ntuple(leg -> leg == fl ? charge : labels[slot][leg], leg_count))
-        end
-    end
-    kept_blocks === nothing && return nothing
-    wmat_data, wmat_info = Telum._copy_wmat_storage(sketch, kept_slots; deep = true)
-    inds = ntuple(
-        leg ->
-            leg == fl ? TLIndex(tag, ref.dir, ref.plev, 0, ref.dual) : Telum.inds(sketch)[leg],
-        leg_count,
-    )
-    spaces = ntuple(leg -> leg == fl ? space : copy(Telum.spaces(sketch)[leg]), leg_count)
-    return TLArray(symmetries, kept_labels, wmat_data, wmat_info, kept_blocks, inds, spaces)
-end
+# `_block_matrix`, `_sector_qr`, `_qr_columns`, `_pivoted_qr_basis` and `_thin_qr` live in
+# `Core/TensorNetworks/sector_qr.jl`: the factorisation of the whole step.
 
 """
 "Twice is enough", read as the DGKS/Kahan-Parlett acceptance test: a unit column of the
@@ -392,47 +244,7 @@ to `:svd_orth` there). An explicit `:rrqr` or `:svd` is returned as given.
 _resolve_rank_selection(rank_selection::Symbol) =
     rank_selection === :auto ? (symmetry_mode() === :SU2 ? :svd : :rrqr) : rank_selection
 
-"""
-    _tail_ranks(row_weights, column_counts, eligible, allowance, cap) -> Vector{Int}
-
-The fewest directions, per sector, whose discarded tail fits `allowance`. Sector `q`'s pivoted QR
-`Y_q P = Q R` leaves `||Y_q - Q_k Q_k' Y_q||_F^2 = sum_{i > k} ||R[i, :]||^2` when its first `k`
-columns are kept: `R` is upper triangular, so rows `i > k` hold the whole trailing block.
-`row_weights[q]` lists those `||R[i, :]||^2` and `column_counts[q]` the sector's probe columns
-`n_q`, so the estimate is `_sample_residual`'s, `sqrt(sum_q tail_q / n_q)`, and every rank's tail
-comes from the one factorisation. Directions are taken strongest first across sectors (the
-largest `row_weight / n_q` next) until the estimate fits `allowance` or `cap` are kept; a sector
-offers only its first `eligible[q]` rows (pivots above the numerical floor).
-"""
-function _tail_ranks(
-    row_weights::AbstractVector,
-    column_counts::AbstractVector,
-    eligible::AbstractVector,
-    allowance::Float64,
-    cap::Int,
-)
-    kept = zeros(Int, length(row_weights))
-    remaining = sum(
-        sum(weights; init = 0.0) / columns for
-        (weights, columns) in zip(row_weights, column_counts);
-        init = 0.0,
-    )
-    total = 0
-    while remaining > allowance^2 && total < cap
-        best_sector, best_gain = 0, 0.0
-        for sector in eachindex(row_weights)
-            next_row = kept[sector] + 1
-            next_row <= eligible[sector] || continue
-            gain = row_weights[sector][next_row] / column_counts[sector]
-            gain > best_gain && ((best_sector, best_gain) = (sector, gain))
-        end
-        best_sector == 0 && break     # no independent direction left
-        kept[best_sector] += 1
-        total += 1
-        remaining -= best_gain
-    end
-    return kept
-end
+# `_tail_ranks` (the rank rule on the R factors' row weights) lives in `sector_qr.jl`.
 
 """
     _rrqr_tail_basis(frame, projected, side, allowance, cap, kc) -> (basis, count)
@@ -475,25 +287,7 @@ function _rrqr_tail_basis(
     return (basis, basis === nothing ? 0 : leg_dim(basis, fl))
 end
 
-# The inputs `_tail_ranks` reads off sectorwise pivoted QRs: each `R`'s squared row norms, the
-# sector's column count `n_q`, and how many pivots clear `numerical_floor`.
-_rrqr_rank_inputs(factorizations, numerical_floor::Float64) = (
-    [vec(sum(abs2, factorization.R; dims = 2)) for factorization in factorizations],
-    [size(factorization.R, 2) for factorization in factorizations],
-    [
-        count(pivot -> abs(pivot) > numerical_floor, diag(factorization.R)) for
-        factorization in factorizations
-    ],
-)
-
-# The pivoted QR needs plain sector blocks, which SU(2) does not have.
-_require_abelian_rrqr() =
-    symmetry_mode() === :SU2 && throw(
-        ArgumentError(
-            "rank_selection = :rrqr needs an abelian symmetry (SU(2) sector blocks are not " *
-            "plain matrices); use rank_selection = :svd",
-        ),
-    )
+# `_rrqr_rank_inputs` and `_require_abelian_rrqr` live in `sector_qr.jl`.
 
 """
     _ranked_bases(frame, projected, side, rank_selection, kc) -> (rank -> basis or nothing)

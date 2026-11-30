@@ -16,8 +16,14 @@ defect doubles to triples per site and again in every closure generation. With t
 closure_checks, generation 10): ×2.9-3.0 per site, from 2.5e-5 at site 31 to 0.015 at site 25,
 then 16-17 in the root frames; at A2 L = 32 it reached 7.5e5, the root solve returned NaN and the
 root split found no singular values (dr6v, dr7s, dr6k).
+
+Inside a step that factorises by the rank-revealing QR the polar factor is replaced by the
+unpivoted Householder QR's `Q`, its columns turned by the phases of `R`'s diagonal: the same span,
+width and leg, column order kept (`Q ~ frame` for a nearly orthonormal frame). The transfer map is
+then `Pm = R`, `I + O(E)` like `G^{1/2}`, so the defect is again passed on, not squared.
 """
 function _polar_frame(frame, side::Symbol)
+    _uses_rrqr() && return _qr_orthonormal_frame(frame, side)
     res = svd(frame, side === :left ? (1, 2) : (1,), _TAG_POL_A, _TAG_POL_B; cutoff = 0.0)
     # `U S^0 Vd`: S with unit singular values carries the tags and arrows that join U to Vd
     unit_values = res.S
@@ -30,6 +36,27 @@ function _polar_frame(frame, side::Symbol)
         (unit_values.RMTs[block] = map(unit, matrix_block))
     end
     return TLArray(res.U * (unit_values * res.Vd))
+end
+
+"""
+    _qr_orthonormal_frame(frame, side) -> the frame orthonormalised in column order
+
+[`_polar_frame`](@ref)'s QR form: every column of `frame` kept (all of each sector's `Q`, a zero
+pivot giving a zero column), on `frame`'s own frame leg (its tag and arrow; the sectors in the
+order the blocks are stored).
+"""
+function _qr_orthonormal_frame(frame, side::Symbol)
+    fl = side === :left ? 3 : 1
+    frame_leg = Telum.inds(frame)[fl]
+    split = _qr_split(
+        frame,
+        fl,
+        _TAG_POL_A;
+        ranks = factorizations -> [size(factorization.R, 1) for factorization in factorizations],
+        pivoted = false,
+    )
+    split === nothing && return frame
+    return TLArray(setitag(split.isometry, fl, frame_leg.itags))
 end
 
 """

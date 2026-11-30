@@ -5,15 +5,14 @@
     move_right!(psi, site)
 
 Move the orthogonality centre from `site` to `site+1`. `psi[site]` becomes a left
-isometry; `S·Vd` is absorbed into `psi[site+1]`.
+isometry; the factor it carries (`S·Vd`, or the QR's `R` inside a step that factorises by the
+rank-revealing QR, `_isometry_split`) is absorbed into `psi[site+1]`.
 """
 function move_right!(psi::SymMPS, site::Int)
-    res = svd(psi[site], (1, 2); cutoff = 0.0)
-    # U  : (L,i, S,i, svdL)      -- the left isometry, with i = site
-    # Vd : (svdR, L,i+1)
-    carried = res.S * res.Vd                                  # (svdL, L,i+1)
-    next_tensor = contract(carried, (2,), psi[site+1], (1,))  # (svdL, S,i+1, L,i+2)
-    psi[site] = TLArray(setitag(res.U, 3, "L,$(site + 1)"))
+    # isometry: (L,i, S,i, new), i = site; carried: (new, L,i+1)
+    isometry, carried = _isometry_split(psi[site], 3)
+    next_tensor = contract(carried, (2,), psi[site+1], (1,))  # (new, S,i+1, L,i+2)
+    psi[site] = TLArray(setitag(isometry, 3, "L,$(site + 1)"))
     psi[site+1] = TLArray(setitag(next_tensor, 1, "L,$(site + 1)"))
     return psi
 end
@@ -22,16 +21,14 @@ end
     move_left!(psi, site)
 
 Move the orthogonality centre from `site` to `site-1`. `psi[site]` becomes a right
-isometry; `U·S` is absorbed into `psi[site-1]`.
+isometry; the factor it carries (`U·S`, or the QR's `R`) is absorbed into `psi[site-1]`.
 """
 function move_left!(psi::SymMPS, site::Int)
-    res = svd(psi[site], (1,); cutoff = 0.0)
-    # U  : (L,i, svdL), with i = site
-    # Vd : (svdR, S,i, L,i+1)    -- the right isometry
-    carried = res.U * res.S                                       # (L,i, svdR)
-    previous_tensor = contract(psi[site-1], (3,), carried, (1,))  # (L,i-1, S,i-1, svdR)
+    # isometry: (new, S,i, L,i+1), i = site -- the right isometry; carried: (L,i, new)
+    isometry, carried = _isometry_split(psi[site], 1)
+    previous_tensor = contract(psi[site-1], (3,), carried, (1,))  # (L,i-1, S,i-1, new)
     psi[site-1] = TLArray(setitag(previous_tensor, 3, "L,$site"))
-    psi[site] = TLArray(setitag(res.Vd, 1, "L,$site"))
+    psi[site] = TLArray(setitag(isometry, 1, "L,$site"))
     return psi
 end
 

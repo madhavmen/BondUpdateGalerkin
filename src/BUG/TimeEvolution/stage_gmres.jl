@@ -246,7 +246,17 @@ function _recycle_update!(recycle::GMRESRecycle, recycled_basis, recycled_images
     smallest = finite[sortperm(abs.(values[finite]))[1:min(recycle.count, length(finite))]]
     chosen = vectors[:, smallest]
     # real arithmetic: a conjugate pair spans the real and imaginary parts
-    factorisation = svd(augmented * hcat(real(chosen), imag(chosen)))
+    spanning = augmented * hcat(real(chosen), imag(chosen))
+    if _uses_rrqr()
+        # the pivoted QR's numerical rank: pivots above 1e-10 of the largest, as the SVD's values
+        factorisation = qr(spanning, ColumnNorm())
+        pivots = abs.(diag(factorisation.R))
+        rank_kept = isempty(pivots) ? 0 : count(>(1e-10 * pivots[1]), pivots)
+        nkeep = min(recycle.count, rank_kept)
+        recycle.directions = Matrix(factorisation.Q)[:, 1:nkeep]
+        return recycle
+    end
+    factorisation = svd(spanning)
     nkeep = min(recycle.count, count(>(1e-10 * factorisation.S[1]), factorisation.S))
     recycle.directions = factorisation.U[:, 1:nkeep]
     return recycle

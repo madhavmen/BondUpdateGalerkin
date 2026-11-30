@@ -12,9 +12,23 @@ Keywords: `tol_basis` (its local Krylov share separately: `tol_krylov`), `tol_tr
 `order` (temporal order `p`, see `Core/RankAdaptation/krylov_closure_loop.jl`); `root` (the Galerkin
 bond, default `L/2`); `reorth` (re-orthogonalisation in the root solve); `expansion` (the
 basis-selection strategy of both half-sweeps and the frontier sweeps, a `BasisExpansion`;
-default `DDQRExpansion()`, the DD-projected, MPO-streamed, QR-only CBE).
+default `DDQRExpansion()`, the DD-projected, MPO-streamed, QR-only CBE); `factorization`, every
+split, orthonormalisation and rank decision of the step (`FACTORIZATIONS`, `sector_qr.jl`): `:auto`
+(default) the sectorwise rank-revealing QR, the SVD under SU(2); `:svd` the former SVD step.
 """
 function cbe_bug_step!(
+    psi::SymMPS,
+    mpo::MPO,
+    tau::ComplexF64;
+    factorization::Symbol = :auto,
+    kwargs...,
+)
+    resolved = _resolve_factorization(factorization)
+    return with(() -> _cbe_bug_step!(psi, mpo, tau; kwargs...), _FACTORIZATION => resolved)
+end
+
+"[`cbe_bug_step!`](@ref) itself, under the factorisation it scoped (`_FACTORIZATION`)."
+function _cbe_bug_step!(
     psi::SymMPS,
     mpo::MPO,
     tau::ComplexF64;
@@ -462,10 +476,10 @@ function cbe_bug_step!(
         rootrep[].err > budget.expv * (1 + 1e-8) && _unmet!(ledger, :expv)
     end
 
-    # The root core split is lossless. This SVD only splits `root_result` into the two
-    # site tensors below: `cutoff = 0.0` keeps every singular value with `sv > 0` (Telum's selector
-    # is relative to `sv_max`) and there is no `Nkeep`, so the closing pass is the step's one
-    # compression -- and, with `truncate = false`, there is no rank control at the root at all.
+    # The root core split is lossless (`_root_split`). It only splits `root_result` into the two
+    # site tensors below: every nonzero pivot (or singular value, `cutoff = 0.0`) is kept and there
+    # is no `Nkeep`, so the closing pass is the step's one compression -- and, with
+    # `truncate = false`, there is no rank control at the root at all.
     frames_report === nothing || (
         frames_report[] = KLFrames(
             left_frames,
@@ -479,7 +493,7 @@ function cbe_bug_step!(
             Float64(eshift),
         )
     )
-    res = svd(root_result, (1,); cutoff = 0.0, get_lists = true)
+    root_split = _root_split(root_result)
     expanded[root_link] = leg_dim(left_frames[root_link], 3)
     # bytes by hand, not `_measure`: a closure here would box the reassigned `maxdim`
     bcomp = Base.gc_bytes()
@@ -488,7 +502,7 @@ function cbe_bug_step!(
         left_frames,
         right_frames,
         root_link,
-        res,
+        root_split,
         ledger,
         bwts,
         bd0;

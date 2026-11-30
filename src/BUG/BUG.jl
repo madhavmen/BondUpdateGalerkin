@@ -17,6 +17,7 @@ These are directories, not submodules: a submodule named `Core` would shadow Jul
 module BUG
 
 using LinearAlgebra, Random
+using Base.ScopedValues: ScopedValue, with
 using LurCGT, Telum
 
 # The order is load-bearing: a file may use, in a signature or a struct field, only the types of
@@ -26,6 +27,7 @@ include("Core/Interfaces/state.jl")
 include("Core/TensorNetworks/symmetric_mps.jl")
 include("Core/TensorNetworks/canonical_form.jl")
 include("Core/TensorNetworks/sectors.jl")
+include("Core/TensorNetworks/sector_qr.jl")
 include("Core/Sweeps/frames.jl")
 include("Core/TensorNetworks/mpo.jl")
 include("Core/Environments/mpo_environments.jl")
@@ -37,6 +39,7 @@ include("Core/RankAdaptation/truncation.jl")
 include("Core/RankAdaptation/basis_expansion.jl")
 include("Core/diagnostics.jl")
 include("Core/RankAdaptation/krylov_enrichment.jl")
+include("Core/RankAdaptation/krylov_trajectory.jl")
 include("Core/RankAdaptation/krylov_recurrence.jl")
 include("Core/RankAdaptation/krylov_lanczos.jl")
 include("Core/RankAdaptation/krylov_arnoldi.jl")

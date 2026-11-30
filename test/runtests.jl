@@ -34,6 +34,7 @@ end
     run_testfile("BUG/Core/TensorNetworks/test_fusion_cache.jl")
     run_testfile("BUG/Core/TensorNetworks/test_oplus_direct.jl")
     run_testfile("BUG/Core/TensorNetworks/test_svd_rank_rule.jl")
+    run_testfile("BUG/Core/TensorNetworks/test_sector_qr.jl")
     run_testfile("BUG/Core/TensorNetworks/test_mpo.jl")
     run_testfile("BUG/Core/Sweeps/test_frames.jl")
     run_testfile("BUG/Core/Sweeps/test_frontier_compression.jl")

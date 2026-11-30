@@ -187,9 +187,11 @@ end
 
 Append to `frame` the local directions of `residual = (I - QQ') direction` (`Q` = `frame`) that
 the allowance requires: the smallest number whose weighted discarded tail `weight * sqrt(sum s^2)`
-fits (Test A's rule, `_tail_rank`). Orthogonalised within each charge sector by the block SVD,
-cut only at the numerical floor `_rank_cut`, re-orthogonalised against `frame` before the direct
-sum -- the same guard `dd_cbe_expand` applies to its own appended block (`_cap_to_local_room`).
+fits (Test A's rule, `_tail_rank`). Under the rank-revealing QR the directions are the pivoted
+QR's columns, strongest first across charge sectors, and the tail is the exact weight of the
+dropped `R` rows (`_exact_tail_ranks`); otherwise they are the block SVD's. Either is cut only at
+the numerical floor `_rank_cut`, and re-orthogonalised against `frame` before the direct sum --
+the same guard `dd_cbe_expand` applies to its own appended block (`_cap_to_local_room`).
 
 `room` is what the work ceiling still allows on the frame leg: at most that many are
 appended, and `fits = false` reports that the allowance needed more.
@@ -203,11 +205,35 @@ function _extend_frame(
     allowance::Float64;
     room::Int = typemax(Int),
 )
+    cut = _rank_cut(0.0, direction, norm(residual))
+    raw_block, keep_rank, tail =
+        _uses_rrqr() ? _ranked_columns_rrqr(frame, residual, side, weight, allowance, room, cut) :
+        _ranked_columns_svd(residual, side, weight, allowance, room, cut)
+    fits = tail <= allowance
+    keep_rank == 0 && return (frame, 0, fits)
+    new_block =
+        side === :left ? _reortho_left(frame, raw_block) : _reortho_right(frame, raw_block)
+    # roundoff in a saturated sector must not become a column (`_cap_to_local_room`)
+    new_block = _cap_to_local_room(frame, new_block, side)
+    new_block === nothing && return (frame, 0, fits)
+    fl = side === :left ? 3 : 1
+    # Direct sum on the frame leg, the new block relabelled with the frame's own bond tag.
+    grown_frame =
+        TLArray(oplus([frame, TLArray(setitag(new_block, fl, Telum.inds(frame)[fl].itags))], (fl,)))
+    return (_check_frame(grown_frame, side, "_extend_frame"), leg_dim(new_block, fl), fits)
+end
+
+"""
+    _ranked_columns_svd(residual, side, weight, allowance, room, cut) -> (block, keep_rank, tail)
+
+[`_extend_frame`](@ref)'s selection by one block SVD: Test A's rank decided inside it (`rank_rule`:
+the result is that of a second SVD at `Nkeep = keep_rank`; at least one value is assembled,
+unused when the rank is 0). `block` carries the new leg where the frame does (last on a left
+frame, first on a right one).
+"""
+function _ranked_columns_svd(residual, side::Symbol, weight, allowance, room::Int, cut)
     # The legs `svd` keeps on its `U`: the frame's (link, site) pair.
     legs = side === :left ? (1, 2) : (2, 3)
-    cut = _rank_cut(0.0, direction, norm(residual))
-    # Test A's rank, decided inside the one SVD (`rank_rule`: the result is that of a second SVD
-    # at `Nkeep = keep_rank`); at least one value is assembled, unused when the rank is 0.
     rank_and_tail = Ref((0, 0.0))
     function tail_rule(kept_list, trunc_list)
         rank_and_tail[] = _tail_rank(
@@ -221,20 +247,43 @@ function _extend_frame(
     end
     res = svd(residual, legs, _TAG_K, _TAG_KR; cutoff = cut, rank_rule = tail_rule)
     keep_rank, tail = rank_and_tail[]
-    fits = tail <= allowance
-    keep_rank == 0 && return (frame, 0, fits)
     # A right frame carries its bond leg first, so the SVD's new leg moves to the front.
-    new_block =
-        side === :left ? _reortho_left(frame, TLArray(res.U)) :
-        _reortho_right(frame, TLArray(permutedims(res.U, (3, 1, 2))))
-    # roundoff in a saturated sector must not become a column (`_cap_to_local_room`)
-    new_block = _cap_to_local_room(frame, new_block, side)
-    new_block === nothing && return (frame, 0, fits)
+    block = side === :left ? TLArray(res.U) : TLArray(permutedims(res.U, (3, 1, 2)))
+    return block, keep_rank, tail
+end
+
+"""
+    _ranked_columns_rrqr(frame, residual, side, weight, allowance, room, cut)
+        -> (block, keep_rank, tail)
+
+[`_extend_frame`](@ref)'s selection by the sectorwise pivoted QR of `residual`: the fewest columns,
+strongest first across sectors, whose exact weighted tail fits `allowance` (at most `room`, only
+pivots above `cut` times the largest), the new leg built in `frame`'s arrow convention.
+"""
+function _ranked_columns_rrqr(frame, residual, side::Symbol, weight, allowance, room::Int, cut)
     fl = side === :left ? 3 : 1
-    # Direct sum on the frame leg, the new block relabelled with the frame's own bond tag.
-    grown_frame =
-        TLArray(oplus([frame, TLArray(setitag(new_block, fl, Telum.inds(frame)[fl].itags))], (fl,)))
-    return (_check_frame(grown_frame, side, "_extend_frame"), leg_dim(new_block, fl), fits)
+    selection = Ref((Int[], 0.0))
+    function tail_ranks(factorizations)
+        selection[] = _exact_tail_ranks(
+            factorizations,
+            weight,
+            allowance,
+            room;
+            floor = cut * _largest_pivot(factorizations),
+        )
+        return first(selection[])
+    end
+    split = _qr_split(
+        residual,
+        fl,
+        _TAG_K;
+        ranks = tail_ranks,
+        ref = Telum.inds(frame)[fl],
+        carry = false,
+    )
+    ranks, tail = selection[]
+    split === nothing && return nothing, 0, tail
+    return split.isometry, sum(ranks; init = 0), tail
 end
 
 """
@@ -258,88 +307,6 @@ function _append_ranked(frame, candidates, side::Symbol, allowance::Float64, wor
     room <= 0 && return (frame, 0, norm(block) <= allowance)
     # the weights are folded into the block, so the tail rule runs at weight 1
     return _extend_frame(frame, block, block, side, 1.0, allowance; room = room)
-end
-
-"""
-    _trajectory_snapshots(hessenberg, tau; state_seed = true) -> Matrix{ComplexF64}
-
-The local solution's trajectory in the chain's basis, as a matrix `C` whose Gram `C C'` is
-`int_0^1 c(s) c(s)' ds + c(1) c(1)'`, `c(s) = exp(s tau H_k) e_1`: one column per composite
-Simpson node (scaled by the root of its weight, on the panels of [`_residual_integral`](@ref)) and
-the endpoint `c(1)` at weight one. Normalised as [`_kry_weight`](@ref): relative to the state's own
-growth `||c(1)||` for a non-unitary state seed, absolute otherwise. The spectrum's largest real
-part `sigma` is shifted out of every exponential and added back per column.
-"""
-function _trajectory_snapshots(
-    hessenberg::AbstractMatrix,
-    tau::ComplexF64;
-    state_seed::Bool = true,
-)
-    generator = tau .* hessenberg
-    unitary = _is_skew(generator)
-    sigma = unitary ? 0.0 : maximum(real, eigvals(generator))
-    shifted = generator - sigma * I
-    intervals = 2 * clamp(ceil(Int, 2 * opnorm(shifted, 1)), 8, _RESIDUAL_MAX_PANELS)
-    spacing = 1.0 / intervals
-    start = zeros(ComplexF64, size(generator, 1))
-    start[1] = 1
-    # log of the normalisation: e^sigma ||exp(shifted) e_1|| for a decaying or growing state seed
-    log_end =
-        unitary || !state_seed ? 0.0 :
-        sigma + log(max(norm(exp(shifted) * start), floatmin(Float64)))
-    propagator = exp(spacing .* shifted)
-    snapshots = Matrix{ComplexF64}(undef, length(start), intervals + 2)
-    column = start                               # exp(s * shifted) e_1, from s = 0
-    for node = 0:intervals
-        node > 0 && (column = propagator * column)
-        simpson_weight = node == 0 || node == intervals ? 1.0 : (isodd(node) ? 4.0 : 2.0)
-        log_scale = 0.5 * log(simpson_weight * spacing / 3) + node * spacing * sigma - log_end
-        snapshots[:, node+1] = exp(log_scale) .* column
-    end
-    # `column` is exp(shifted) e_1: the endpoint at weight one
-    snapshots[:, end] = exp(sigma - log_end) .* column
-    return snapshots
-end
-
-"""
-    _trajectory_candidates(basis, hessenberg, tau, amp, allowance; state_seed = true) -> Vector
-
-The candidates of `krylov_candidates = :trajectory`: the principal directions of the local
-solution `V_k c(s)` the chain converged to, over the step and at its end. With the SVD
-`C = W S Q'` of [`_trajectory_snapshots`](@ref)'s matrix (`V_k = basis[1:k]`, `k = size(hessenberg,
-1)`), candidate `j` is `amp s_j V_k w_j`, for every `amp s_j` above `allowance` (a prefilter:
-`_krylov_enrich` then keeps a candidate only if its part outside the frame is above the allowance,
-the per-direction rule the chain's candidates follow). Their direct sum's Gram is `V_k C C' V_k'`:
-the ranked
-selection then keeps the frame directions that hold the trajectory in `L2(0, 1)` and the endpoint,
-each to the allowance, rather than every Krylov vector the polynomial approximation of
-`exp(tau H)` passed through -- on a stiff dissipative step most of those carry decayed modes.
-"""
-function _trajectory_candidates(
-    basis,
-    hessenberg::AbstractMatrix,
-    tau::ComplexF64,
-    amp::Float64,
-    allowance::Float64;
-    state_seed::Bool = true,
-)
-    depth = size(hessenberg, 1)
-    depth == 0 && return Any[]
-    factor = svd(_trajectory_snapshots(hessenberg, tau; state_seed = state_seed))
-    candidates = Any[]
-    for (direction, value) in enumerate(factor.S)
-        amp * value > allowance || break         # the singular values descend
-        coefficients = (amp * value) .* factor.U[:, direction]
-        combination =
-            depth == 1 ? coefficients[1] * basis[1] :
-            _minus_combination(
-                coefficients[1] * basis[1],
-                view(basis, 2:depth),
-                -view(coefficients, 2:depth),
-            )
-        push!(candidates, _kconc(combination))
-    end
-    return candidates
 end
 
 """

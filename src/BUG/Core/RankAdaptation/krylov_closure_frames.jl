@@ -162,19 +162,19 @@ function frames_from_state(psi::SymMPS, mpo, root_link::Int)
     site_count = length(psi)
     1 <= root_link <= site_count - 1 ||
         throw(ArgumentError("root must be a bond in 1:$(site_count - 1), got $root_link"))
-    # Left frames: the left-canonical sites, closed at the root by the SVD's left isometry.
+    # Left frames: the left-canonical sites, closed at the root by the split's left isometry.
     left_gauged = copy(psi)
     canonical!(left_gauged, root_link)
     left_frames = Vector{Any}(undef, root_link)
     for site = 1:(root_link-1)
         left_frames[site] = left_gauged[site]
     end
-    left_frames[root_link] = TLArray(svd(left_gauged[root_link], (1, 2); cutoff = 0.0).U)
-    # Right frames: the right-canonical sites, opened at the root by the SVD's right isometry.
+    left_frames[root_link] = first(_isometry_split(left_gauged[root_link], 3))
+    # Right frames: the right-canonical sites, opened at the root by the split's right isometry.
     right_gauged = copy(psi)
     canonical!(right_gauged, root_link + 1)
     right_frames = Vector{Any}(undef, site_count - 1)
-    right_frames[root_link] = TLArray(svd(right_gauged[root_link+1], (1,); cutoff = 0.0).Vd)
+    right_frames[root_link] = first(_isometry_split(right_gauged[root_link+1], 1))
     for bond = (root_link+1):(site_count-1)
         right_frames[bond] = right_gauged[bond+1]
     end
@@ -236,8 +236,8 @@ end
 each side telescopes into orthogonal one-site pieces `(1 - W_i W_i') T_i` / `B_j (1 - Z_j' Z_j)`
 that are formed explicitly, so the roundoff floor is ~eps. The difference of squares
 `||psi||^2 - ||P psi||^2` cancels to ~sqrt(eps), the size of a tight `tol_basis`. The rest of `psi`
-beyond each piece enters through a square-root factor of its Gram matrix (an SVD's `U S` /
-`S V'`), so any gauge works.
+beyond each piece enters through a square-root factor of its Gram matrix (a split's carried
+factor: the SVD's `U S` / `S V'` or the QR's `R`), so any gauge works.
 """
 function _projection_miss(psi::SymMPS, left_frames, right_frames, root_link::Int)
     site_count = length(psi)
@@ -247,8 +247,7 @@ function _projection_miss(psi::SymMPS, left_frames, right_frames, root_link::Int
         carried =
             site == site_count ? psi[site_count] :
             contract(psi[site], (3,), right_factor[site+1], (1,))
-        res = svd(carried, (1,); cutoff = 0.0)
-        right_factor[site] = TLArray(res.U * res.S)
+        right_factor[site] = last(_isometry_split(carried, 1))
     end
     miss2 = 0.0
     # Left side: the part of each carried site outside its left frame, weighted by the rest.
@@ -262,11 +261,10 @@ function _projection_miss(psi::SymMPS, left_frames, right_frames, root_link::Int
     end
     # left_factor[bond]' left_factor[bond] = Gram of P_L psi on link_{bond+1}
     left_factor = Vector{Any}(undef, site_count - 1)
-    res = svd(AL, (1,); cutoff = 0.0)
-    left_factor[root_link] = TLArray(res.S * res.Vd)
+    left_factor[root_link] = last(_isometry_split(AL, 2))
     for bond = (root_link+1):(site_count-1)
-        res = svd(contract(left_factor[bond-1], (2,), psi[bond], (1,)), (1, 2); cutoff = 0.0)
-        left_factor[bond] = TLArray(res.S * res.Vd)
+        left_factor[bond] =
+            last(_isometry_split(contract(left_factor[bond-1], (2,), psi[bond], (1,)), 3))
     end
     # Right side, inside the left frames: each carried site's part outside its right frame.
     AR = nothing

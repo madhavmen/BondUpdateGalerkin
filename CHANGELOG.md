@@ -5,6 +5,27 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Changed (numerical: the default step's factorisation)
+
+- `cbe_bug_step!(factorization = :auto)`: under an abelian symmetry every split,
+  orthonormalisation and rank decision of a BUG step is now a sectorwise Householder QR,
+  column-pivoted (rank-revealing) wherever a rank is chosen (`Core/TensorNetworks/sector_qr.jl`):
+  the gauge moves, bond frames and closure frames, the ranked residual Krylov stage
+  (`_extend_frame`, the exact tail of the dropped `R` rows in place of the singular values), the
+  trajectory candidates (`C P = W R`, coefficients with the kept rows' exact Gram), the
+  preselections, the kept-state union, the re-orthonormalisation guard, the root split and the
+  final compression (`truncate_recursive!`: the fewest pivoted rows whose exact discarded weight
+  fits each bond's share, so the budget holds as before and a rank may exceed the SVD's). The
+  frontier polar factor becomes the unpivoted QR with its columns turned by `R`'s phases (column
+  order and leg kept; the transfer map `R` is `I + O(E)` like `G^{1/2}`). `factorization = :svd` is
+  the former step; SU(2) keeps the SVD (`:auto`), and `:rrqr` is refused there. Outside a step
+  (TDVP2, state set-up, observables) the SVD is unchanged. The RRQR helpers moved from
+  `Randomised/dd_cbe.jl` to Core. Still SVD: `fusion_basis` (an orthonormal basis of an exact
+  identity map, for its leg convention), and on the nonlinear QTT path the elementwise products
+  (`QTTS/Elementwise/products.jl`) and the GMRES recycling, whose QR form is in place but runs
+  outside the step's scope. Heat driver: `HD_FACTORIZATION`. Test: `test_sector_qr.jl`. NOT yet
+  graded on the cluster.
+
 ### Added (experimental, default off: no numerical change)
 
 - `DDQRExpansion(krylov_candidates = :trajectory)`: a ranked local Krylov stage

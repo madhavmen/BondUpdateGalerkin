@@ -255,15 +255,35 @@ struct CBEBugSweepInfo
 end
 
 """
-    _assemble_and_compress!(psi, left_frames, right_frames, root_link, res, ledger, bwts, bd0;
-                            maxdim, tol_trunc, truncate) -> (root_rank, discarded, t_trunc)
+    _root_split(root_result) -> (isometry, carried, discarded)
+
+The lossless split of the evolved root core (legs: left frame bond, right frame bond): the
+isometry on the left leg joins the left frame, the carried factor the right frame. The pivoted QR
+under the rank-revealing QR (every nonzero pivot), else the SVD at `cutoff = 0.0` (`U`, `S Vd`).
+`discarded` is the relative weight dropped (zero but for exactly zero values).
+"""
+function _root_split(root_result)
+    if _uses_rrqr()
+        split = _qr_split(root_result, 2, "qrL")
+        split === nothing && throw(ArgumentError("_root_split: the evolved root core is zero"))
+        total = split.kept + split.discarded
+        discarded = total == 0.0 ? 0.0 : sqrt(split.discarded / total)
+        return (isometry = split.isometry, carried = split.carried, discarded = discarded)
+    end
+    res = svd(root_result, (1,); cutoff = 0.0, get_lists = true)
+    return (isometry = res.U, carried = res.S * res.Vd, discarded = _trunc_weight(res))
+end
+
+"""
+    _assemble_and_compress!(psi, left_frames, right_frames, root_link, root_split, ledger, bwts,
+                            bd0; maxdim, tol_trunc, truncate) -> (root_rank, discarded, t_trunc)
 
 Stage 4 of [`cbe_bug_step!`](@ref): the frames become the new site tensors --
 `left_frames[1:root_link-1]`, the split root core `left_frames[root_link] U` and
 `S Vd right_frames[root_link]`, `right_frames[root_link+1:end]` -- and then ONE compression of the
-evolved state. `res` is the SVD of the evolved root. `tol_trunc` is a budget on the
-CUMULATIVE discarded norm over all bonds, shared out by `truncate_recursive!` into `bwts`; the
-ledger records it and closes the per-bond log. `discarded` is the largest single relative weight
+evolved state. `root_split` is the evolved root's split ([`_root_split`](@ref)). `tol_trunc` is
+a budget on the CUMULATIVE discarded norm over all bonds, shared out by `truncate_recursive!` into
+`bwts`; the ledger records it and closes the per-bond log. `discarded` is the largest single relative weight
 the root split or the compression threw away.
 """
 function _assemble_and_compress!(
@@ -271,7 +291,7 @@ function _assemble_and_compress!(
     left_frames,
     right_frames,
     root_link::Int,
-    res,
+    root_split,
     ledger::AdaptiveLedger,
     bwts,
     bd0;
@@ -280,7 +300,7 @@ function _assemble_and_compress!(
     truncate::Bool,
 )
     site_count = length(psi)
-    discarded = _trunc_weight(res)
+    discarded = root_split.discarded
     # Left of the root: the left frames, relinked onto the state's own link tags.
     for site = 1:(root_link-1)
         psi[site] = _relink(
@@ -289,12 +309,13 @@ function _assemble_and_compress!(
             Telum.inds(psi[site])[3].itags,
         )
     end
-    # The root bond: U joins the left frame, S Vd the right frame, so the centre lands on
-    # root_link + 1.
+    # The root bond: the split's isometry (`U`) joins the left frame, its carried factor (`S Vd`
+    # or `R`) the right frame, so the centre lands on root_link + 1.
     t1c, t3c = Telum.inds(psi[root_link])[1].itags, Telum.inds(psi[root_link])[3].itags
     t3r = Telum.inds(psi[root_link+1])[3].itags
-    psi[root_link] = _relink(TLArray(left_frames[root_link] * res.U), t1c, t3c)
-    psi[root_link+1] = _relink(TLArray((res.S * res.Vd) * right_frames[root_link]), t3c, t3r)
+    psi[root_link] = _relink(TLArray(left_frames[root_link] * root_split.isometry), t1c, t3c)
+    psi[root_link+1] =
+        _relink(TLArray(root_split.carried * right_frames[root_link]), t3c, t3r)
     # Right of the root: right frame `bond` becomes site `bond + 1`.
     for bond = (root_link+1):(site_count-1)
         psi[bond+1] = _relink(

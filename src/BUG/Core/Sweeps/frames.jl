@@ -1,7 +1,7 @@
-# Canonical two-site bond snapshot, the input to the K/L/S kernel. Telum has no QR or LQ, so SVD
-# stands in: the U of svd(A) is the QR's left isometry, and S*Vd its R factor. These are exact,
-# truncation-free moves, so `cutoff=0.0` is passed explicitly; all rank adaptation belongs to
-# the K/L/S step.
+# Canonical two-site bond snapshot, the input to the K/L/S kernel: two exact, truncation-free
+# splits (`_isometry_split`: the sectorwise pivoted QR inside a step that factorises by it, else
+# the SVD at `cutoff = 0.0`, whose `U` is the QR's left isometry and `S*Vd` its R factor); all rank
+# adaptation belongs to the K/L/S step.
 
 """
     BondFrame
@@ -48,14 +48,10 @@ function bond_frame(psi::SymMPS, bond::Int)
     left = psi[bond]      # (link_l, site_l, link_mid)
     right = psi[bond+1]   # (link_mid, site_r, link_r)
 
-    res_l = svd(left, (1, 2), "bU,L", "bU,R"; cutoff = 0.0)
-    res_r = svd(right, (1,), "bV,L", "bV,R"; cutoff = 0.0)
-
-    left_isometry = TLArray(res_l.U)     # (link_l, site_l, bU,L)   -- the frame's U0
-    right_isometry = TLArray(res_r.Vd)   # (bV,R, site_r, link_r)   -- the frame's V0
-
-    s_left = res_l.S * res_l.Vd          # (bU,L, link_mid)
-    s_right = res_r.U * res_r.S          # (link_mid, bV,R)
+    # (link_l, site_l, bU,L) -- the frame's U0; (bU,L, link_mid)
+    left_isometry, s_left = _isometry_split(left, 3, ("bU,L", "bU,R"))
+    # (bV,R, site_r, link_r) -- the frame's V0; (link_mid, bV,R)
+    right_isometry, s_right = _isometry_split(right, 1, ("bV,L", "bV,R"))
     centre = TLArray(s_left * s_right)   # (bU,L, bV,R)  -- the frame's S0
 
     return BondFrame(

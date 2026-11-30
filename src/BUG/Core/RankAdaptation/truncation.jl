@@ -17,25 +17,60 @@ function truncate_sweep!(psi::SymMPS; maxdim::Int = 200, cutoff::Float64 = 1e-12
     site_count = length(psi)
     canonical!(psi, 1)
     for site = 1:(site_count-1)
-        res = svd(psi[site], (1, 2); cutoff = cutoff, Nkeep = maxdim)
+        # Keep the left isometry on this site and push the rest (bond x right link) into the next.
+        isometry, weight_block = _relative_cut(psi[site], 3, cutoff, maxdim)
         tag = Telum.inds(psi[site])[3].itags
-        # Keep `U` on this site and push `S Vd` (bond x right link) into the next one.
-        weight_block = TLArray(res.S * res.Vd)
-        psi[site] = TLArray(setitag(res.U, 3, tag))
+        psi[site] = TLArray(setitag(isometry, 3, tag))
         psi[site+1] = TLArray(setitag(contract(weight_block, (2,), psi[site+1], (1,)), 1, tag))
         psi.center = site + 1
     end
     for site = site_count:-1:2
-        res = svd(psi[site], (1,); cutoff = cutoff, Nkeep = maxdim)
+        # Mirror: keep the right isometry here and push the rest (left link x bond) back.
+        isometry, weight_block = _relative_cut(psi[site], 1, cutoff, maxdim)
         tag = Telum.inds(psi[site-1])[3].itags
-        # Mirror: keep `Vd` here and push `U S` (left link x bond) into the previous site.
-        weight_block = TLArray(res.U * res.S)
-        psi[site] = TLArray(setitag(res.Vd, 1, tag))
+        psi[site] = TLArray(setitag(isometry, 1, tag))
         psi[site-1] = TLArray(setitag(contract(psi[site-1], (3,), weight_block, (1,)), 3, tag))
         psi.center = site - 1
     end
     return psi
 end
+
+"""
+    _relative_cut(tensor, fl, cutoff, maxdim) -> (isometry, carried)
+
+A cut at Telum's relative `cutoff` and at most `maxdim`, the isometry over every leg but `fl`
+(`fl = 3`: the SVD's `U`, carrying `S Vd`; `fl = 1`: `Vd`, carrying `U S`). Under the
+rank-revealing QR: every pivot above `cutoff` times the largest, strongest first, at least one.
+"""
+function _relative_cut(tensor, fl::Int, cutoff::Float64, maxdim::Int)
+    if _uses_rrqr()
+        ranks = _relative_ranks(cutoff, maxdim)
+        split = _qr_split(tensor, fl, fl == 1 ? "qrR" : "qrL"; ranks = ranks)
+        split === nothing && throw(ArgumentError("_relative_cut: the tensor has no nonzero block"))
+        return split.isometry, split.carried
+    end
+    res = svd(tensor, fl == 1 ? (1,) : (1, 2); cutoff = cutoff, Nkeep = maxdim)
+    fl == 1 && return TLArray(res.Vd), TLArray(res.U * res.S)
+    return TLArray(res.U), TLArray(res.S * res.Vd)
+end
+
+"""
+    _relative_ranks(cutoff, maxdim) -> (factorizations -> ranks)
+
+The pivoted-QR form of Telum's relative cut: every row whose pivot exceeds `cutoff` times the
+largest pivot, strongest first across sectors, at most `maxdim` and at least one.
+"""
+_relative_ranks(cutoff::Float64, maxdim::Int) =
+    factorizations -> first(
+        _exact_tail_ranks(
+            factorizations,
+            1.0,
+            0.0,
+            maxdim;
+            floor = cutoff * _largest_pivot(factorizations),
+            keep_one = true,
+        ),
+    )
 
 """
     _cut_divisor(site_count, root) -> Float64
@@ -110,40 +145,61 @@ function truncate_recursive!(
     capped = false
     sdiv = _cut_divisor(site_count, root)
 
-    # One bond's SVD under whichever rule is active. `split` is the legs `svd` keeps on `U`.
-    function cut(tensor, split)
-        weight_tol === nothing &&
-            return svd(tensor, split; cutoff = cutoff, Nkeep = maxdim, get_lists = true)
-        res, cut_capped = _budget_svd(
-            tensor,
-            split,
-            maxdim,
-            function (total_weight)
-                nrm2 < 0 && (nrm2 = total_weight)
-                return sdiv > 0 ? weight_tol * sqrt(max(nrm2, 0.0)) / sdiv : 0.0
-            end,
-        )
-        capped |= cut_capped
-        return res
+    # The budgeted allowance of one cut: every bond's share of `weight_tol ||psi||`.
+    function share_of(total_weight)
+        nrm2 < 0 && (nrm2 = total_weight)
+        return sdiv > 0 ? weight_tol * sqrt(max(nrm2, 0.0)) / sdiv : 0.0
+    end
+    # One bond's cut under whichever rule and factorisation is active: `(isometry, carried, kept,
+    # discarded)`, the isometry over every leg but `fl` (`fl = 1`: the SVD's `Vd`, carrying `U S`;
+    # `fl = 3`: `U`, carrying `S Vd`), the squared weights kept and discarded.
+    function cut(tensor, fl)
+        _uses_rrqr() && return rrqr_cut(tensor, fl)
+        split = fl == 1 ? (1,) : (1, 2)
+        if weight_tol === nothing
+            res = svd(tensor, split; cutoff = cutoff, Nkeep = maxdim, get_lists = true)
+        else
+            res, cut_capped = _budget_svd(tensor, split, maxdim, share_of)
+            capped |= cut_capped
+        end
+        kept, discarded = _sq_weight(res.kept_list), _sq_weight(res.trunc_list)
+        fl == 1 && return (TLArray(res.Vd), TLArray(res.U * res.S), kept, discarded)
+        return (TLArray(res.U), TLArray(res.S * res.Vd), kept, discarded)
+    end
+    # The rank-revealing QR's cut: the fewest pivoted rows, strongest first across sectors, whose
+    # exact discarded weight fits the bond's share (at most `maxdim`, at least one); without a
+    # budget, every pivot above `cutoff` times the largest (the SVD's relative cutoff).
+    function rrqr_cut(tensor, fl)
+        function choose_ranks(factorizations)
+            weight_tol === nothing && return _relative_ranks(cutoff, maxdim)(factorizations)
+            share = share_of(sum(sum, _row_weights(factorizations); init = 0.0))
+            ranks, tail = _exact_tail_ranks(factorizations, 1.0, share, maxdim; keep_one = true)
+            capped |= tail > share
+            return ranks
+        end
+        split = _qr_split(tensor, fl, fl == 1 ? "qrR" : "qrL"; ranks = choose_ranks)
+        split === nothing &&
+            throw(ArgumentError("truncate_recursive!: a site has no nonzero block"))
+        return (split.isometry, split.carried, split.kept, split.discarded)
     end
     # Record one cut: the worst relative weight, the subtree's squared total, the bond's share.
-    function account!(res, side, bond)
-        worst = max(worst, _trunc_weight(res))
-        cum[side] += _sq_weight(res.trunc_list)
-        bond_weights === nothing || (bond_weights[bond] = _sq_weight(res.trunc_list))
-        nrm2 < 0 && (nrm2 = _sq_weight(res.kept_list) + _sq_weight(res.trunc_list))
+    function account!(kept, discarded, side, bond)
+        total = kept + discarded
+        worst = max(worst, total == 0.0 ? 0.0 : sqrt(discarded / total))
+        cum[side] += discarded
+        bond_weights === nothing || (bond_weights[bond] = discarded)
+        nrm2 < 0 && (nrm2 = total)
     end
 
     # ── left subtree, root-to-leaf: bonds root-1, root-2, … 1 ──
     for site = root:-1:2
-        res = cut(psi[site], (1,))
-        account!(res, 1, site - 1)            # splits bond (site-1, site)
+        isometry, carried, kept, discarded = cut(psi[site], 1)
+        account!(kept, discarded, 1, site - 1)            # splits bond (site-1, site)
         tag = Telum.inds(psi[site-1])[3].itags
-        # `A = U S Vd`: keep `Vd` here and hand `U S` outward, so the child receives the weight
-        # and its own SVD is a genuine Schmidt decomposition.
-        psi[site] = TLArray(setitag(res.Vd, 1, tag))
-        psi[site-1] =
-            TLArray(setitag(contract(psi[site-1], (3,), TLArray(res.U * res.S), (1,)), 3, tag))
+        # `A = U S Vd` (or `A = R Q`): keep the right isometry here and hand the rest outward, so
+        # the child receives the weight and its own cut sees the whole state.
+        psi[site] = TLArray(setitag(isometry, 1, tag))
+        psi[site-1] = TLArray(setitag(contract(psi[site-1], (3,), carried, (1,)), 3, tag))
         psi.center = site - 1
     end
 
@@ -154,12 +210,11 @@ function truncate_recursive!(
 
     # ── right subtree, root-to-leaf: bonds root, root+1, … site_count-1 ──
     for site = root:(site_count-1)
-        res = cut(psi[site], (1, 2))
-        account!(res, 2, site)                # splits bond (site, site+1)
+        isometry, carried, kept, discarded = cut(psi[site], 3)
+        account!(kept, discarded, 2, site)                # splits bond (site, site+1)
         tag = Telum.inds(psi[site])[3].itags
-        psi[site] = TLArray(setitag(res.U, 3, tag))
-        psi[site+1] =
-            TLArray(setitag(contract(TLArray(res.S * res.Vd), (2,), psi[site+1], (1,)), 1, tag))
+        psi[site] = TLArray(setitag(isometry, 3, tag))
+        psi[site+1] = TLArray(setitag(contract(carried, (2,), psi[site+1], (1,)), 1, tag))
         psi.center = site + 1
     end
 
@@ -216,6 +271,7 @@ value: the new directions are O(tau)-small in absolute terms, and thresholding r
 their own scale is what keeps a meaningful tolerance (the trap recorded in `augment.jl`).
 """
 function _preselect_left(left_frame, sketch, stol::Float64)
+    _uses_rrqr() && return _preselect_rrqr(left_frame, sketch, stol, :left)
     outside_part = perp_component(left_frame, sketch)
     outside_norm = norm(outside_part)
     outside_norm <= _CBE_EPS * max(norm(sketch), 1.0) && return (nothing, 0.0)
@@ -241,6 +297,7 @@ Row mirror: `sketch` and `new_directions` carry `(bond, site_r, link_r)`, the fr
 the orthonormalisation is over `(site_r, link_r)`.
 """
 function _preselect_right(right_frame, sketch, stol::Float64)
+    _uses_rrqr() && return _preselect_rrqr(right_frame, sketch, stol, :right)
     outside_part = perp_component_right(right_frame, sketch)
     outside_norm = norm(outside_part)
     outside_norm <= _CBE_EPS * max(norm(sketch), 1.0) && return (nothing, 0.0)
@@ -260,6 +317,77 @@ function _preselect_right(right_frame, sketch, stol::Float64)
         permutedims(svd(repaired_part, (2, 3), _TAG_R, _TAG_RR; cutoff = 1e-13).U, (3, 1, 2)),
     )
     return (new_directions, _trunc_weight(res))
+end
+
+"""
+    _preselect_rrqr(frame, sketch, stol, side) -> (new_directions, err) or (nothing, 0.0)
+
+The preselections under the rank-revealing QR: the pivoted QR of the normalised outside part,
+cut where the SVD's relative cutoff cuts (`_rank_cut`, on the pivots), then the `RepairOrtho`
+second pass at `1e-13`. `err` is the exact relative weight the first cut dropped. The new leg is
+built in the frame's arrow convention, the bond leg first on a right frame.
+"""
+function _preselect_rrqr(frame, sketch, stol::Float64, side::Symbol)
+    left = side === :left
+    fl = left ? 3 : 1
+    perp = left ? perp_component : perp_component_right
+    ref = Telum.inds(frame)[fl]
+    tag = left ? _TAG_L : _TAG_R
+    outside_part = perp(frame, sketch)
+    outside_norm = norm(outside_part)
+    outside_norm <= _CBE_EPS * max(norm(sketch), 1.0) && return (nothing, 0.0)
+    cut = _relative_ranks(_rank_cut(stol, sketch, outside_norm), typemax(Int))
+    first_split = _qr_split(
+        TLArray((1.0 / outside_norm) * outside_part),
+        fl,
+        tag;
+        ranks = cut,
+        ref = ref,
+        carry = false,
+    )
+    first_split === nothing && return (nothing, 0.0)
+    total = first_split.kept + first_split.discarded
+    err = total == 0.0 ? 0.0 : sqrt(first_split.discarded / total)
+    repaired_part = perp(frame, first_split.isometry)  # RepairOrtho
+    norm(repaired_part) <= _CBE_EPS * norm(first_split.isometry) && return (nothing, 0.0)
+    new_directions =
+        _qr_basis(repaired_part, fl, tag, ref, _relative_ranks(1e-13, typemax(Int)))
+    new_directions === nothing && return (nothing, 0.0)
+    return (new_directions, err)
+end
+
+"""
+    _union_fresh_rrqr(frame, residual, residual_norm, side, first_cut, room) -> basis or nothing
+
+[`_union_fresh`](@ref)'s two projections by the sectorwise pivoted QR: the normalised complement
+cut where the SVD's relative `first_cut` cuts (on the pivots), then its part outside `frame` kept
+in the directions whose pivots retain `_UNION_KEEP` (at most `room`, the strongest first). The new
+leg is built in the frame's arrow convention.
+"""
+function _union_fresh_rrqr(frame, residual, residual_norm, side::Symbol, first_cut, room::Int)
+    left = side === :left
+    fl = left ? 3 : 1
+    perp = left ? perp_component : perp_component_right
+    tag = left ? _TAG_L : _TAG_R
+    ref = Telum.inds(frame)[fl]
+    normalised = TLArray((1.0 / residual_norm) * residual)
+    orthonormal_basis =
+        _qr_basis(normalised, fl, tag, ref, _relative_ranks(first_cut, typemax(Int)))
+    orthonormal_basis === nothing && return nothing
+    # Second projection of that basis: keep only directions that retain `_UNION_KEEP` of it.
+    outside = perp(frame, orthonormal_basis)
+    keep_retained(factorizations) =
+        _largest_pivot(factorizations) < _UNION_KEEP ? zeros(Int, length(factorizations)) :
+        first(
+            _exact_tail_ranks(
+                factorizations,
+                1.0,
+                0.0,
+                room;
+                floor = _UNION_KEEP * (1 - 1e-12),
+            ),
+        )
+    return _qr_basis(outside, fl, tag, ref, keep_retained)
 end
 
 """
@@ -378,14 +506,23 @@ function _check_frame(frame, side::Symbol, where::AbstractString)
 end
 
 # ── orthonormality guard on the appended blocks ──
-# Project the frame out, then orthonormalise (Telum has no QR, so `svd(...).U`); cutoff 1e-14
-# drops columns that collapse, and a dropped column shows in `n_new_*`.
+# Project the frame out, then orthonormalise: the pivoted QR under the rank-revealing QR (pivots
+# above 1e-14 of the largest, the new leg in the frame's arrow convention), else `svd(...).U` at
+# cutoff 1e-14. A column that collapses is dropped, and shows in `n_new_*`.
 
 # The appended left block `block`, orthonormal and orthogonal to `left_frame`, or `nothing`.
 _reortho_left(left_frame, block) = _reortho(
     block,
     columns -> perp_component(left_frame, columns),
-    outside -> svd(outside, (1, 2), _TAG_OL, _TAG_OLR; cutoff = 1e-14).U,
+    outside ->
+        _uses_rrqr() ?
+        _qr_basis(
+            outside,
+            3,
+            _TAG_OL,
+            Telum.inds(left_frame)[3],
+            _relative_ranks(1e-14, typemax(Int)),
+        ) : svd(outside, (1, 2), _TAG_OL, _TAG_OLR; cutoff = 1e-14).U,
 )
 
 # Row mirror of `_reortho_left`: the new bond leg is moved back to the front after the SVD.
@@ -393,7 +530,14 @@ _reortho_right(right_frame, block) = _reortho(
     block,
     rows -> perp_component_right(right_frame, rows),
     outside ->
-        permutedims(svd(outside, (2, 3), _TAG_OR, _TAG_ORR; cutoff = 1e-14).U, (3, 1, 2)),
+        _uses_rrqr() ?
+        _qr_basis(
+            outside,
+            1,
+            _TAG_OR,
+            Telum.inds(right_frame)[1],
+            _relative_ranks(1e-14, typemax(Int)),
+        ) : permutedims(svd(outside, (2, 3), _TAG_OR, _TAG_ORR; cutoff = 1e-14).U, (3, 1, 2)),
 )
 
 # `orth(perp(block))`, or `nothing` when the block lies (to roundoff) inside the frame.
@@ -401,5 +545,6 @@ function _reortho(block, perp, orth)
     block === nothing && return nothing
     outside_part = TLArray(perp(block))
     norm(outside_part) <= _CBE_EPS * max(norm(block), 1.0) && return nothing
-    return TLArray(orth(outside_part))
+    basis = orth(outside_part)
+    return basis === nothing ? nothing : TLArray(basis)
 end

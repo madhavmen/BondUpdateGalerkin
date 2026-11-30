@@ -199,12 +199,10 @@ isometry: the K-sweep (psi canonical at 1) carries it in `left`, the L-sweep (ps
 in `right`.
 """
 function _frame_from(left, right)
-    res_l = svd(left, (1, 2), "bU,L", "bU,R"; cutoff = 0.0)
-    res_r = svd(right, (1,), "bV,L", "bV,R"; cutoff = 0.0)
-    left_isometry = TLArray(res_l.U)
-    right_isometry = TLArray(res_r.Vd)
-    # The bond core joins both SVDs' remainders: (S Vd)_left * (U S)_right.
-    bond_core = TLArray(TLArray(res_l.S * res_l.Vd) * TLArray(res_r.U * res_r.S))
+    left_isometry, left_carried = _isometry_split(left, 3, ("bU,L", "bU,R"))
+    right_isometry, right_carried = _isometry_split(right, 1, ("bV,L", "bV,R"))
+    # The bond core joins both splits' remainders: (S Vd)_left * (U S)_right, or the QRs' R factors.
+    bond_core = TLArray(left_carried * right_carried)
     return BondFrame(
         left_isometry,
         bond_core,

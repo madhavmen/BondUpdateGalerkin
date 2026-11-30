@@ -45,7 +45,8 @@
 #      HD_KRYLOV_FRONTIER_CANDIDATES (the same for the closure frontiers' chains), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
 #      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_TDVP_KRYLOV_TOL
 #      (1e-12, TDVP2's local exponential tolerance), HD_TDVP_TOLT (= HD_TOLT, TDVP2's per-cut
-#      truncation), HD_WARMUP (1),
+#      truncation), HD_FACTORIZATION ("auto" = the rank-revealing QR; "svd" = the former SVD step,
+#      `cbe_bug_step!(factorization)`), HD_WARMUP (1),
 #      HD_FIELD_TIMES ("" = none).
 
 include(joinpath(@__DIR__, "common.jl"))
@@ -119,6 +120,9 @@ const TDVP_KRYLOV_TOL = env_float("HD_TDVP_KRYLOV_TOL", 1e-12)
 # TDVP2's own per-cut truncation (USER 11-16: BUG compresses once per step, TDVP2 cuts every bond
 # twice per step, so the two never share a truncation); unset = HD_TOLT.
 const TDVP_TOL_TRUNC = env_float("HD_TDVP_TOLT", TOL_TRUNC)
+# Every split, orthonormalisation and rank decision of the BUG step (`cbe_bug_step!(factorization)`):
+# "auto" the sectorwise rank-revealing QR, "svd" the former SVD step. TDVP2 keeps its SVD.
+const FACTORIZATION = Symbol(env_string("HD_FACTORIZATION", "auto"))
 const WARMUP = env_int("HD_WARMUP", 1) == 1
 const FIELD_TIMES = env_list("HD_FIELD_TIMES", "")
 const IMAGE_STRIDE = max(1, 2^BITS ÷ 256)
@@ -232,6 +236,7 @@ function arm_step(arm, flow)
         bond_ceiling_factor = CEILING_FACTOR,
         # forwarded unscaled to cbe_bug_step!, so scaled here like the step's tol_basis
         krylov_rank_tol = KRYLOV_RANK_RATIO * qtt_step_tolerance(TOL_BASIS, h, arm.order),
+        factorization = FACTORIZATION,
     )
 end
 
@@ -385,7 +390,7 @@ println(
     "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
     "$(EXPANSION.acceptance_factor), holdout $(EXPANSION.holdout_width), tail ",
     "$(EXPANSION.tail_factor), cap selection $(EXPANSION.cap_selection), ceiling factor ",
-    "$(something(CEILING_FACTOR, "default")))",
+    "$(something(CEILING_FACTOR, "default"))), factorization $FACTORIZATION",
 )
 @printf("start rank %d\n", maximum(tt_ranks(U0_CORES)))
 flush(stdout)

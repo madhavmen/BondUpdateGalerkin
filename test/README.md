@@ -14,6 +14,7 @@ never against the code under test.
 |---|---|---|
 | `BUG/Core/TensorNetworks/` | `test_symmetric_mps.jl` | The `SymMPS` container and its canonical form. |
 | | `test_oplus_direct.jl` | Telum's vector `oplus` without stored w-matrices (U(1), none): the direct per-sector fill equals the padded sum exactly. |
+| | `test_sector_qr.jl` | The step's factorisation (`factorization`, USER: rank-revealing QR only): resolution per symmetry and refusals; `_qr_split` lossless with exact tails (U(1), none); the SVD split outside a step bit for bit; `canonical!` and `truncate_recursive!` under the QR against the dense state; the polar frame's QR form; the trajectory coefficients' Gram; the XX domain wall and Neel quench (orders 1, 2) against dense `exp(-i t H)`, the QR no less accurate than the SVD. |
 | | `test_svd_rank_rule.jl` | Telum's `svd(...; rank_rule)` (U(1), none): the rank decided inside one SVD equals the second SVD at `Nkeep` = that rank, factors and lists exactly. |
 | | `test_sectors.jl` | Reachable sectors, and that `K1` lies inside `U0`'s range after `P_perp`. |
 | | `test_fusion_cache.jl` | The fusion-basis memo: a hit returns exactly what a miss computes, the tag and the symmetry mode are part of the key, the memo stays inside its element budget. |

@@ -300,6 +300,7 @@ function _union_fresh(frame, candidates, side::Symbol; tol::Float64 = 0.0, room:
     # at the admission tolerance when that is higher.
     first_cut =
         max(_rank_cut(0.0, candidates, residual_norm), tol * norm(candidates) / residual_norm)
+    _uses_rrqr() && return _union_fresh_rrqr(frame, residual, residual_norm, side, first_cut, room)
     orthonormal_basis = orient(
         svd(
             TLArray((1.0 / residual_norm) * residual),
