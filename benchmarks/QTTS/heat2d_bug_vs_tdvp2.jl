@@ -28,7 +28,8 @@
 #           sum(u^2) dA (decays), the peak max(u) (decays); the exact field's minimal QTT rank at
 #           relative accuracy 1e-4 and 1e-6 (TT-SVD), against which the runs' bond growth is judged.
 # Output (HD_OUT): heat_steps.csv (per step: bond, BUG frames and where their width comes from
-#           (`basis_stages`, common.jl), discarded weight, TDVP2 backward growth, wall),
+#           (`basis_stages`, common.jl), discarded weight, TDVP2 backward growth, wall and, for
+#           BUG, where it went: setup / basis (CBE, closure) / root / truncation, `step_evidence`),
 #           heat_snapshots.csv (per snapshot: errors, observables, bond profile),
 #           heat_reference.csv (exact observables and ranks), heat_dissipation.csv (final rows),
 #           heat_fields.csv + fields/*.f32 (u images at HD_FIELD_TIMES, at most 256^2, Float32, x

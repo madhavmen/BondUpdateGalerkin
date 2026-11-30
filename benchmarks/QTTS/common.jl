@@ -377,12 +377,25 @@ The ledger evidence of one `qtt_bug_step!` (NaN / 0 for an arm without it, e.g. 
 root-solve residual and the summed root Krylov iterations over the step's stages, the directions
 the DD expansion selected with its largest sampled residual (left or right side), and the frame
 audits: the largest isometry defect of the frame cores and the share of the step input outside them;
-`basis_stages` is where the frame width came from ([`basis_stages`](@ref)).
+`basis_stages` is where the frame width came from ([`basis_stages`](@ref)). Where a step's seconds
+go: setup, the basis build (`t_basis`, of it the bond expansions `t_cbe` and the closure frontier
+sweeps' leak measurement / enrichment / frame carry `t_closure_*`), the root and the truncation.
 """
 function step_evidence(report)
     stats = report_field(report, :stats, nothing)
     dd = report_field(report, :dd, nothing)
+    basis_log = report_field(report, :basis_log, nothing)
+    closure_log = basis_log === nothing ? Any[] : basis_log.closure_log
+    closure_seconds(key) = sum(entry -> report_field(entry, key, 0.0), closure_log; init = 0.0)
     return (
+        t_setup = report_field(report, :t_setup),
+        t_basis = report_field(report, :t_basis),
+        t_cbe = dd === nothing ? NaN : dd.t_cbe,
+        t_closure_measure = closure_seconds(:t_measure),
+        t_closure_enrich = closure_seconds(:t_enrich),
+        t_closure_carry = closure_seconds(:t_carry),
+        t_root = report_field(report, :t_root),
+        t_trunc = report_field(report, :t_trunc),
         basis_stages = basis_stages(report_field(report, :basis_log, nothing)),
         frame_defect = report_field(report, :frame_defect),
         miss_input = report_field(report, :miss_input),
