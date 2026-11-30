@@ -287,6 +287,79 @@ end
     set_symmetry!(:U1)                       # the mode is global: leave the suite's default
 end
 
+@testset "TLArray sums: the block sum equals the general sum" begin
+    # Telum._sum_blocks_aligned (concrete tensors, no w-matrices) against the sector-table sum it
+    # bypasses, at U(1) and no symmetry: scaled views, a sector in one input only, an exact
+    # cancellation (dropped), a lone block (passed through unscaled, scaled otherwise)
+    general_sum(terms) = begin
+        parameters = typeof(first(terms)).parameters        # T, QD, N, RD, QT, PS, M, RMT
+        element = promote_type((Telum._tlarray_eltype(term) for term in terms)...)
+        Telum._sum_tlarrays_aligned(
+            Telum._align_sum_inputs(terms),
+            element,
+            Val(parameters[2]),
+            Val(parameters[3]),
+            parameters[5],
+            parameters[6],
+            Val(parameters[7]),
+            Val(parameters[4]),
+        )
+    end
+    blocks(tensor) = Dict(
+        key => Telum.stored_scale(tensor) .* tensor.RMTs[slot] for
+        (slot, key) in enumerate(Telum.stored_qlabels(tensor)) if
+        tensor.isdefined[slot] && !tensor.iszero[slot]
+    )
+    for symmetry in (:U1, :none)
+        set_symmetry!(symmetry)
+        state = mps_sum(domain_wall_state(4), neel_state(4))
+        canonical!(state, 2)
+        frame = bond_frame(state, 2)
+        first_vector = TLArray(frame.U0 * frame.S0)
+        second_vector =
+            TLArray(diag_apply(sector -> 0.7 - 0.3im + hash(sector) % 4)(first_vector))
+        one_sector = first(Telum.spaces(first_vector)[3])[1]
+        upper = getsub(first_vector, 3, q -> q == one_sector ? Colon() : nothing; preserve_space = true)
+        lower = getsub(second_vector, 3, q -> q == one_sector ? nothing : Colon(); preserve_space = true)
+        cases = (
+            Telum.AbstractTLArray[first_vector, 0.3 * second_vector, (-1.2im) * first_vector],
+            Telum.AbstractTLArray[TLArray(upper), (0.5 + 0.5im) * TLArray(lower), second_vector],
+            Telum.AbstractTLArray[first_vector, -1 * first_vector],
+            Telum.AbstractTLArray[second_vector],
+            Telum.AbstractTLArray[(2.0 - 1.0im) * second_vector],
+        )
+        for terms in cases
+            fast = Telum._sum_blocks_aligned(terms)
+            @test fast !== nothing
+            reference = general_sum(terms)
+            @test Telum.stored_qlabels(fast) == Telum.stored_qlabels(reference)
+            fast_blocks, reference_blocks = blocks(fast), blocks(reference)
+            @test keys(fast_blocks) == keys(reference_blocks)
+            scale = max(norm(reference), 1.0)
+            for key in keys(reference_blocks)
+                @test norm(fast_blocks[key] - reference_blocks[key]) <= 1e-14 * scale
+            end
+            @test Telum.inds(fast) == Telum.inds(reference)
+            @test Telum.spaces(fast) == Telum.spaces(reference)
+        end
+        @test isempty(Telum.stored_qlabels(Telum._sum_blocks_aligned(cases[3])))
+        # a lone unscaled block is the input's own storage, as the general sum returns it
+        passthrough = Telum._sum_blocks_aligned(cases[4])
+        source_slot(key) = findfirst(==(key), Telum.stored_qlabels(second_vector))
+        @test all(
+            passthrough.RMTs[slot] === second_vector.RMTs[source_slot(key)] for
+            (slot, key) in enumerate(Telum.stored_qlabels(passthrough))
+        )
+        # a conjugated (arrows flipped) or lazy input takes the general path
+        @test Telum._sum_blocks_aligned(Telum.AbstractTLArray[first_vector, conj(first_vector)]) ===
+              nothing
+        lazy = frame.U0 * frame.S0
+        lazy isa Telum.TLArray ||
+            @test Telum._sum_blocks_aligned(Telum.AbstractTLArray[first_vector, lazy]) === nothing
+    end
+    set_symmetry!(:U1)
+end
+
 @testset "root stability functions: A-stability, L-stability, classical order" begin
     # the negative real axis from -1e-3 to -1e8; `-10.0 .^ x` would raise the literal -10.0
     zs = vcat(-(10.0 .^ range(-3, 8; length = 60)), 0.0)

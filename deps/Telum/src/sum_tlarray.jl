@@ -740,6 +740,79 @@ end
 _sum_input_vector(qs::Vector{AbstractTLArray}) = qs
 _sum_input_vector(qs) = collect(AbstractTLArray, qs)
 
+"""
+    _sum_blocks_aligned(qs) -> TLArray or nothing
+
+The sum of concrete `TLArray`s without stored w-matrices (abelian charges or none) that share the
+first one's stored indices and spaces, with identity leg permutations, no deferred conjugation and
+dense blocks: block by block, `sum_i scale_i * block_i` over the inputs holding the block, in input
+order, the sectors in sorted q-label order, an exactly zero result dropped and a lone unscaled
+block passed through -- what [`_sum_tlarrays_aligned`](@ref) returns for them. Its sector table,
+w-matrix slots and per-contribution `mul!` with a 1x1 factor are skipped: without w-matrices every
+factor is the identity, and the complex-by-real `mul!` took generic loops (the Krylov updates of a
+stiff heat BUG step). Returns `nothing` otherwise, for the general path.
+"""
+function _sum_blocks_aligned(qs::Vector{AbstractTLArray})
+    ref = qs[1]
+    for q in qs
+        _sum_blocks_eligible(ref, q) || return nothing
+    end
+    T = promote_type((_tlarray_eltype(q) for q in qs)...)
+    return _sum_blocks(T, ref, qs)
+end
+
+_sum_blocks_eligible(ref, q) = false
+function _sum_blocks_eligible(ref::TLArray{TR, QD, N, RD, QT, PS, 0},
+                              q::TLArray{TQ, QD, N, RD, QT, PS, 0}) where {TR, TQ, QD, N, RD, QT, PS}
+    identity_perm = ntuple(identity, Val(QD))
+    (stored_perm(ref) == identity_perm && stored_perm(q) == identity_perm) || return false
+    (stored_conj(ref) || stored_conj(q)) && return false
+    (stored_inds(q) == stored_inds(ref) && stored_spaces(q) == stored_spaces(ref)) || return false
+    for slot in sector_slots(q)
+        (q.iszero[slot] || !q.isdefined[slot]) && continue
+        q.RMTs[slot] isa Array || return false
+    end
+    return true
+end
+
+function _sum_blocks(::Type{T}, ref::TLArray{TR, QD, N, RD, QT, PS, 0},
+                     qs::Vector{AbstractTLArray}) where {T, TR, QD, N, RD, QT, PS}
+    # a sector's first contribution waits as (scale, block); a second one opens its sum
+    first_contribution = Dict{NTuple{QD, QT}, Tuple{T, Array}}()
+    sums = Dict{NTuple{QD, QT}, Array{T, RD}}()
+    for q in qs
+        scale = convert(T, stored_scale(q))
+        for (slot, key) in enumerate(stored_qlabels(q))
+            (q.iszero[slot] || !q.isdefined[slot]) && continue
+            block = q.RMTs[slot]
+            total = get(sums, key, nothing)
+            if total !== nothing
+                size(total) == size(block) || return nothing
+                total .+= scale .* block
+            elseif haskey(first_contribution, key)
+                first_scale, first_block = first_contribution[key]
+                size(first_block) == size(block) || return nothing
+                total = Array{T, RD}(undef, size(first_block))
+                total .= first_scale .* first_block
+                total .+= scale .* block
+                sums[key] = total
+                delete!(first_contribution, key)
+            else
+                first_contribution[key] = (scale, block)
+            end
+        end
+    end
+    for (key, (scale, block)) in first_contribution
+        sums[key] = block isa Array{T, RD} && scale == one(T) ? block :
+                    (total = Array{T, RD}(undef, size(block)); total .= scale .* block; total)
+    end
+    result_keys = sort!([key for (key, total) in sums if !_sum_rmt_iszero(total)])
+    result_RMTs = Array{T, RD}[sums[key] for key in result_keys]
+    wmatinfo = Vector{WMatInfo{0}}(fill((), length(result_keys)))
+    return TLArray(symm(ref), result_keys, Float64[], wmatinfo, result_RMTs,
+                   inds(ref), spaces(ref))
+end
+
 function _sum_tlarrays_from_ref(ref::AbstractTLArray{TR, QD, N, RD, QT, PS, M, RMTR},
                                 qs::Vector{AbstractTLArray}) where {TR, QD, N, RD, QT, PS, M, RMTR}
     for q in qs
@@ -750,6 +823,8 @@ function _sum_tlarrays_from_ref(ref::AbstractTLArray{TR, QD, N, RD, QT, PS, M, R
             "TLArray sum requires matching QD, N, RD, qlabel type, product symmetry, " *
             "and w-matrix tuple width; only RMT element/storage may differ"))
     end
+    blockwise = _sum_blocks_aligned(qs)
+    blockwise === nothing || return blockwise
     aligned = _align_sum_inputs(qs)
     T = promote_type((_tlarray_eltype(q) for q in aligned)...)
     return _sum_tlarrays_aligned(aligned, T, Val(QD), Val(N), QT, PS, Val(M), Val(RD))
