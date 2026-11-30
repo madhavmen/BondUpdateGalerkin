@@ -10,17 +10,16 @@ rows across sectors), and the SVD (`:svd`, kept as a knob) under SU(2):
 
 | `mode` | probes and kept rank | certificate |
 |---|---|---|
-| `:rank_tail` (default) | one sketch of `fixed_width = 8` columns; the rank is the smallest whose tail on that sketch fits `tail_factor` of the bond's sample share, read off one rank-revealing QR per sector (`:rrqr`) or found by bisecting over SVD ranks (`:svd`) | none (uncertified heuristic); the order-2 global Krylov closure checks the state |
+| `:rank_tail` | one sketch of `fixed_width = 8` columns; the rank is the smallest whose tail on that sketch fits `tail_factor` of the bond's sample share, read off one rank-revealing QR per sector (`:rrqr`) or found by bisecting over SVD ranks (`:svd`) | none (uncertified heuristic); the order-2 global Krylov closure checks the state |
 | `:adaptive` | incremental sketches grown until an independent holdout passes (`holdout_width`, `batch_blocks`); a block over the work ceiling keeps its first sectors in storage order (`cap_selection = :storage`) or its strongest directions (`:ranked`) | independent holdout |
-| `:rank_adaptive` | the minimal rank from a pilot sketch, every candidate rank from one factorisation of it, confirmed on an independent holdout | independent holdout |
+| `:rank_adaptive` (default) | the minimal rank from a pilot sketch, every candidate rank from one factorisation of it, confirmed on an independent holdout | independent holdout |
 | `:rank_fast` | as `:rank_adaptive` with a smaller pilot and holdout, at most 64 columns per draw | independent holdout |
 | `:fixed` | `fixed_width` columns, the `fixed_rank` strongest kept | none (fixed baseline) |
 
-The default is the most efficient setting measured on the U(1) XX chain (domain wall, L = 64, tol
-1e-2 to 1e-4; `benchmarks/XXT5/results/dw_L64` and `dw_branch_claims`): it keeps 8-15x fewer
-directions than `:fixed` from the same sketch, at the same error from tol 1e-3 down, and is the
-fastest mode. At tol 1e-2 `:fixed` and `:adaptive` were up to 2x more accurate. Use `:rank_tail`
-with `order >= 2`, where the global closure guards it. `krylov_mode` picks the local Krylov
+The default `:rank_adaptive` is the holdout-certified ranked RSVD every benchmark since 2026-11-28
+runs. `:rank_tail` was the XX default until 2026-11-30 (domain wall, L = 64, tol 1e-2 to 1e-4;
+`benchmarks/XXT5/results/dw_L64` and `dw_branch_claims`: 8-15x fewer directions than `:fixed` at
+the same error from tol 1e-3 down); use it with `order >= 2`, where the global closure guards it. `krylov_mode` picks the local Krylov
 recurrence (`Core/RankAdaptation/README.md`).
 
 ## Call path

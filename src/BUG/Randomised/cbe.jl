@@ -238,31 +238,31 @@ end
 # ── the strategy the Core sweeps call (Core/RankAdaptation/basis_expansion.jl) ──
 
 """
-    DDQRExpansion(; mode = :rank_tail, fixed_width = 8, rank_selection = :auto, ...)
+    DDQRExpansion(; mode = :rank_adaptive, rank_selection = :auto, ...)
 
 The default [`BasisExpansion`](@ref) of `cbe_bug_step!`: each frame grows by the DD-projected,
 MPO-streamed, QR-only CBE ([`dd_cbe_expand`](@ref)), and the frontier sweeps sketch and estimate
 their outside-space action with the sector-graded Gaussian probes of this file.
 
-The defaults are the most efficient settings measured on the U(1) XX chain (domain wall, L = 64,
-`tol_basis` 1e-2 to 1e-4; `benchmarks/XXT5/results/dw_L64`, `dw_branch_claims`): the single-sketch
-`:rank_tail` selection with an 8-column sketch, and the adaptive local Lanczos recurrence on every
-Hermitian step (`krylov_mode = :auto`). Its rank is read off one rank-revealing QR per sector
-(`rank_selection = :auto`; the SVD bisection `:svd` under SU(2)), as is every ranked pick of the
-other modes. `:rank_tail` has no independent
-holdout; its accuracy rests on the order-2 global Krylov closure, so run it with `order >= 2` (and
-`closure_checks = true` where the accuracy must be certified). `mode = :adaptive` is the
-holdout-certified sequential controller.
+The default selection is the ranked randomised SVD of the double-discarded complement
+(`mode = :rank_adaptive`): a Gaussian sketch of the DD-projected two-site action, ranked by one
+rank-revealing QR per sector (`rank_selection = :auto`; the SVD under SU(2)), the smallest rank
+whose residual an INDEPENDENT holdout sketch accepts. With the ranked residual Krylov stage
+(`cbe_bug_step!(krylov_rank_tol)`, default `tol_basis`) it is the setting every benchmark since
+2026-11-28 runs (XX domain wall and 2D heat, `benchmarks/`). The former XX default, the
+single-sketch `:rank_tail` (8 columns, no holdout; its accuracy rests on the order-2 global
+Krylov closure), stays available. The local recurrence is Lanczos on a Hermitian step and
+Arnoldi otherwise (`krylov_mode = :auto`).
 """
 Base.@kwdef struct DDQRExpansion <: BasisExpansion
-    # The DD rank selection. :rank_tail (default): one sketch of `fixed_width` columns, the rank
-    # bisected on that sketch's own tail (<= tail_factor of the bond's sample share), no holdout --
-    # an UNcertified heuristic whose state accuracy the global Krylov closure checks. :adaptive:
-    # residual-certified incremental sketches with an independent holdout. :rank_adaptive /
-    # :rank_fast: minimal rank per sector, confirmed on an independent holdout (:rank_fast with a
-    # smaller pilot and holdout and at most 64 columns per draw). :fixed: `fixed_width` columns,
-    # `fixed_rank` kept, no validation (the fixed baseline).
-    mode::Symbol = :rank_tail
+    # The DD rank selection. :rank_adaptive (default) / :rank_fast: minimal rank per sector,
+    # confirmed on an independent holdout (:rank_fast with a smaller pilot and holdout and at most
+    # 64 columns per draw). :rank_tail: one sketch of `fixed_width` columns, the rank bisected on
+    # that sketch's own tail (<= tail_factor of the bond's sample share), no holdout -- an
+    # UNcertified heuristic whose state accuracy the global Krylov closure checks (the XX default
+    # until 2026-11-30). :adaptive: residual-certified incremental sketches with an independent
+    # holdout. :fixed: `fixed_width` columns, `fixed_rank` kept, no validation (the fixed baseline).
+    mode::Symbol = :rank_adaptive
     # Sketch width of :rank_tail and :fixed; ignored by the other modes.
     fixed_width::Int = 8
     fixed_rank::Int = 0

@@ -35,6 +35,7 @@ step_status(info) = hasproperty(info, :ledger) ? String(budget_status(info.ledge
 const FROZEN_DEFAULTS = (
     expansion = DDQRExpansion(mode = :adaptive, fixed_width = 0, krylov_mode = :arnoldi),
     work_ceiling_rule = :maxdim,
+    krylov_rank_tol = 0.0,                   # the sequential Krylov stage, before the ranked default
 )
 
 @testset "XX chain under U(1) against b155550: $name" for (name, order) in (

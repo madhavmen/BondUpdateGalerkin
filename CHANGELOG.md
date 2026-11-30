@@ -5,6 +5,18 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Changed (numerical: the default basis selection)
+
+- `DDQRExpansion()` is `mode = :rank_adaptive` (was `:rank_tail`): the randomised SVD of the
+  double-discarded complement, ranked by the sectorwise rank-revealing QR, at the smallest rank an
+  independent holdout sketch accepts. `cbe_bug_step!(krylov_rank_tol = nothing)` (was `0.0`) is
+  the step's `tol_basis`: the residual-weighted local Krylov directions are ranked by their step
+  weight and kept to that share (`0` keeps the sequential append). Both were the benchmark drivers'
+  settings since 2026-11-28 (USER 11-28, 11-30); the drivers' explicit values are unchanged. Tests
+  that grade the former method name it (`test_fixtures_b155550`, `test_rrqr_tail`,
+  `test_krylov_ranked`); `test_krylov_ranked` checks the default is bitwise the explicit ranked
+  stage.
+
 ### Changed (numerical: the default step's factorisation)
 
 - `cbe_bug_step!(factorization = :auto)`: under an abelian symmetry every split,

@@ -2,7 +2,8 @@
 # by their weight in the step and keeps only the top ones, instead of appending them in chain order
 # up to the work ceiling. Sized to run in seconds (Heisenberg, L = 8, U(1), exact selection).
 #
-#   - `krylov_rank = 0` (every constructor without it) is the sequential rule;
+#   - `krylov_rank = 0` (every allocation constructor without it) is the sequential rule; the
+#     step's own default (`krylov_rank_tol = nothing`) is the ranked stage at `tol_basis`, bitwise;
 #   - order 2 and 3 steps: a tight rank
 #     tolerance is as accurate as the sequential step, a loose one gives a stage frame no wider and
 #     is still accurate to the looser share;
@@ -50,9 +51,24 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         return norm(dense_state(state) - exact_vector) / start_norm, info.record.D_stage
     end
 
+    @testset "the step's default is the ranked stage at tol_basis" begin
+        # bitwise: `nothing` resolves to the step's own `tol_basis`
+        default_state, explicit_state = copy(start_state), copy(start_state)
+        cbe_bug_step!(default_state, hamiltonian, time_step; step_settings..., order = 2)
+        cbe_bug_step!(
+            explicit_state,
+            hamiltonian,
+            time_step;
+            step_settings...,
+            order = 2,
+            krylov_rank_tol = step_settings.tol_basis,
+        )
+        @test norm(dense_state(default_state) - dense_state(explicit_state)) == 0
+    end
+
     for order in (2, 3)
         @testset "order $order: sequential vs ranked" begin
-            plain_error, plain_stage = step_error_and_stage(; order = order)
+            plain_error, plain_stage = step_error_and_stage(; order = order, krylov_rank_tol = 0.0)
             tight_error, tight_stage =
                 step_error_and_stage(; order = order, krylov_rank_tol = 1e-12)
             loose_error, loose_stage = step_error_and_stage(; order = order, krylov_rank_tol = 1e-6)

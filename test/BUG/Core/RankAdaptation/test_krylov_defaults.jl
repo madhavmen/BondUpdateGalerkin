@@ -1,6 +1,6 @@
-# The XX defaults of `cbe_bug_step!` and the local Krylov recurrence that picks Lanczos or Arnoldi:
-#   - `DDQRExpansion()` is the single-sketch `:rank_tail` selection with 8 columns and
-#     `krylov_mode = :auto`;
+# The defaults of `cbe_bug_step!` and the local Krylov recurrence that picks Lanczos or Arnoldi:
+#   - `DDQRExpansion()` is the holdout-certified ranked RSVD `:rank_adaptive` (the RRQR ranking)
+#     and `krylov_mode = :auto`; `:rank_tail` keeps its 8-column sketch when chosen;
 #   - `resolve_krylov_recurrence`: `:auto` is Lanczos on a Hermitian step and Arnoldi otherwise, an
 #     explicit recurrence is kept, an unknown one refused; an unresolved `:auto` runs Arnoldi; the
 #     stopping weight defaults to `:unit`, and `:propagated` is refused with the fed-forward CBE;
@@ -17,10 +17,12 @@ import BondUpdateGalerkin.BUG: resolve_krylov_recurrence, krylov_controls, _kryl
 
 include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
 
-@testset "XX defaults and the local Krylov recurrence" begin
+@testset "defaults and the local Krylov recurrence" begin
     @testset "DDQRExpansion defaults" begin
         default_policy = DDQRExpansion()
-        @test default_policy.mode === :rank_tail
+        @test default_policy.mode === :rank_adaptive
+        @test default_policy.rank_selection === :auto
+        @test default_policy.holdout_width == 4
         @test default_policy.fixed_width == 8
         @test default_policy.tail_factor == 0.10
         @test default_policy.krylov_mode === :auto

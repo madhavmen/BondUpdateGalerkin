@@ -68,8 +68,9 @@ function _cbe_bug_step!(
     # `> 0`: each local Krylov stage ranks the directions its chain finds by their weight in the
     # step and keeps the top ones whose discarded weight fits this share (`tol_krylov`'s units,
     # `_append_ranked`); `0` appends them in chain order until the work ceiling. A cost setting on
-    # the stage width.
-    krylov_rank_tol::Float64 = 0.0,
+    # the stage width. `nothing` (default) is the step's `tol_basis`: the ranked residual Krylov
+    # stage of every benchmark since 2026-11-28.
+    krylov_rank_tol::Union{Nothing,Float64} = nothing,
     # The working-rank ceiling of every DD-QR CBE and local Krylov stage. `:bond` (default):
     # `min(ceil(f*d*D_b), d*maxdim)` at bond `b`, from its dimension at the start of the step
     # (`bond_work_ceilings`), `f = bond_ceiling_factor`; `nothing` is the order's factor
@@ -194,6 +195,9 @@ function _cbe_bug_step!(
     site_count, root_link, budget = options.site_count, options.root_link, options.budget
     parallel_sym, parallel, kls = options.parallel_mode, options.run_parallel, options.kls
     fold_omega, maxdim = options.fold_omega, options.maxdim
+    # The ranked Krylov stage's discarded weight defaults to the resolved `tol_basis` (a QTT step's
+    # is already step-scaled by `qtt_step_tolerance`); an explicit `0` keeps the sequential rule.
+    krylov_rank_share::Float64 = something(krylov_rank_tol, budget.basis)
     # The local Krylov recurrence of every sweep of the step: `:auto` becomes Lanczos on a
     # Hermitian step and Arnoldi otherwise (`resolve_krylov_recurrence`).
     expansion = resolve_krylov_recurrence(expansion, hermitian)
@@ -201,7 +205,7 @@ function _cbe_bug_step!(
     # them in.
     controls = krylov_controls(expansion)
     :trajectory in (controls.candidate_rule, controls.frontier_candidate_rule) &&
-        krylov_rank_tol <= 0 &&
+        krylov_rank_share <= 0 &&
         throw(
             ArgumentError(
                 "krylov_candidates / krylov_frontier_candidates = :trajectory needs " *
@@ -223,7 +227,7 @@ function _cbe_bug_step!(
         nfront = order,
         rule = :linear,
         krylov = tol_krylov,
-        krylov_rank = krylov_rank_tol,
+        krylov_rank = krylov_rank_share,
     )
     ledger = AdaptiveLedger()
     ledger.order = order

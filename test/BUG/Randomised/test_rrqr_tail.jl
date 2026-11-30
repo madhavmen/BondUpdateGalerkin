@@ -162,8 +162,9 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
     end
 
     @testset "dense XX reference, symmetry $symmetry" for symmetry in (:U1, :none)
-        error_svd, _ = dense_error(symmetry, DDQRExpansion(rank_selection = :svd))
-        error_default, _ = dense_error(symmetry, DDQRExpansion())    # the rank-revealing QR
+        # `:rank_tail` named: the engine default is `:rank_adaptive` (tested below)
+        error_svd, _ = dense_error(symmetry, DDQRExpansion(mode = :rank_tail, rank_selection = :svd))
+        error_default, _ = dense_error(symmetry, DDQRExpansion(mode = :rank_tail))    # the RRQR
         @test error_svd < 5e-4
         @test error_default < 5e-4
         @test error_default <= 1.25 * error_svd
@@ -213,7 +214,7 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
                 ComplexF64(-im * time_step);
                 order = 2,
                 rng = MersenneTwister(7),
-                expansion = DDQRExpansion(rank_selection = :rrqr),
+                expansion = DDQRExpansion(mode = :rank_tail, rank_selection = :rrqr),
             )
         end
         magnetisation_error =

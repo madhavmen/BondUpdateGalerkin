@@ -59,19 +59,17 @@ end
 
 ## Defaults of `cbe_bug_step!`
 
-The defaults are the most efficient settings measured on the U(1) XX chain (domain wall, L = 64,
-`tol_basis` 1e-2 to 1e-4, against the exact free-fermion solution and TDVP2;
-`benchmarks/XXT5/results/dw_L64`, `dw_branch_claims`):
+The defaults are the settings every benchmark since 2026-11-28 runs (U(1) XX domain wall and the
+2D heat equation, against the exact solutions and TDVP2; `benchmarks/`, CHANGELOG):
 
 | setting | default | alternative |
 |---|---|---|
-| bond expansion | `DDQRExpansion(mode = :rank_tail, fixed_width = 8)`: one 8-column DD sketch, rank from its own tail, read off a rank-revealing QR (`rank_selection = :auto`, which also ranks the other modes; SVD under SU(2)) | `mode = :adaptive` (holdout-certified), `:rank_adaptive`, `:rank_fast`, `:fixed`; `rank_selection = :svd` (every rank pick by SVD) |
-| local Krylov recurrence | `krylov_mode = :auto`: adaptive Lanczos on a Hermitian step, Arnoldi with `hermitian = false` | `:lanczos`, `:arnoldi` |
+| bond expansion | `DDQRExpansion(mode = :rank_adaptive)`: the randomised SVD of the double-discarded complement, ranked by one rank-revealing QR per sector (`rank_selection = :auto`; SVD under SU(2)), the smallest rank an independent holdout sketch accepts | `mode = :rank_tail` (one 8-column sketch, its own tail, no holdout: the XX default until 2026-11-30), `:adaptive`, `:rank_fast`, `:fixed`; `rank_selection = :svd` (every rank pick by SVD) |
+| local Krylov stage | the residual-weighted adaptive chain (`krylov_mode = :auto`: Lanczos on a Hermitian step, Arnoldi with `hermitian = false`), its directions ranked by step weight and kept to `krylov_rank_tol = tol_basis` (`nothing`) | `krylov_rank_tol = 0` (appended in chain order); `:lanczos`, `:arnoldi` |
+| factorisation | `factorization = :auto`: sectorwise rank-revealing QR for every split and rank decision of the step (SVD under SU(2)) | `:svd` |
 | work ceiling | `work_ceiling_rule = :bond`, `bond_ceiling_factor = 1.2 max(1, p - 1)` at order `p` (1.2 up to order 2, 2.4 at 3, 3.6 at 4): frames up to `min(ceil(f d D_b), d*maxdim)`, of which the bond expansion may fill half the room above `D_b` | `:maxdim` (one ceiling `d*maxdim`), `:bond_strict`, `:frame_root` |
 
-On that benchmark every BUG setting beat TDVP2 (1.3-25x lower error, 2.5-2.9x faster) without
-bond-dimension bloat. `:rank_tail` has no independent certificate, so run it with `order >= 2`.
-Pass `hermitian = false` for every non-Hermitian generator (it selects Arnoldi in both the frames
+`:rank_tail` has no independent certificate, so run it with `order >= 2`. Pass `hermitian = false` for every non-Hermitian generator (it selects Arnoldi in both the frames
 and the root). The per-bond cap starves the first step from a product state on a bulk quench (a
 Neel state) and leaves a bond at `maxdim` no room; use `work_ceiling_rule = :maxdim` there.
 
