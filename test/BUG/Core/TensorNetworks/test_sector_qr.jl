@@ -168,6 +168,7 @@ isometry_defect(isometry, fl) =
             @test actual <= cumulative * (1 + 1e-8) + 1e-13
             @test worst <= cumulative + 1e-15
             @test maximum(bond_dims(trial)) < maximum(bond_dims(state))     # it did cut
+            @info "truncate_recursive!" symmetry factorization actual cumulative bond_dims(trial)
         end
     end
 
@@ -236,6 +237,7 @@ isometry_defect(isometry, fl) =
 
         error_svd, rank_svd = dense_error(symmetry, start, order, :svd)
         error_rrqr, rank_rrqr = dense_error(symmetry, start, order, :auto)
+        @info "dense XX" name order symmetry error_svd error_rrqr rank_svd rank_rrqr
         # the absolute bounds only say the step works; the comparison is the claim
         bound = order == 1 ? 1e-1 : 5e-4
         @test error_svd < bound
