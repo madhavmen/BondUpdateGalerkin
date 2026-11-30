@@ -32,15 +32,20 @@ function _trajectory_snapshots(
         sigma + log(max(norm(exp(shifted) * start), floatmin(Float64)))
     propagator = exp(spacing .* shifted)
     snapshots = Matrix{ComplexF64}(undef, length(start), intervals + 2)
-    column = start                               # exp(s * shifted) e_1, from s = 0
+    # exp(s * shifted) e_1, from s = 0, propagated in place: up to 8193 nodes per chain, and a
+    # fresh column (and a scaled copy) per node fed the collector (hov12kw profile)
+    column, next_column = start, similar(start)
     for node = 0:intervals
-        node > 0 && (column = propagator * column)
+        if node > 0
+            mul!(next_column, propagator, column)
+            column, next_column = next_column, column
+        end
         simpson_weight = node == 0 || node == intervals ? 1.0 : (isodd(node) ? 4.0 : 2.0)
         log_scale = 0.5 * log(simpson_weight * spacing / 3) + node * spacing * sigma - log_end
-        snapshots[:, node+1] = exp(log_scale) .* column
+        view(snapshots, :, node + 1) .= exp(log_scale) .* column
     end
     # `column` is exp(shifted) e_1: the endpoint at weight one
-    snapshots[:, end] = exp(sigma - log_end) .* column
+    view(snapshots, :, intervals + 2) .= exp(sigma - log_end) .* column
     return snapshots
 end
 

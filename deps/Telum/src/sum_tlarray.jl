@@ -754,10 +754,11 @@ stiff heat BUG step). Returns `nothing` otherwise, for the general path.
 """
 function _sum_blocks_aligned(qs::Vector{AbstractTLArray})
     ref = qs[1]
+    T = _tlarray_eltype(ref)
     for q in qs
         _sum_blocks_eligible(ref, q) || return nothing
+        T = promote_type(T, _tlarray_eltype(q))
     end
-    T = promote_type((_tlarray_eltype(q) for q in qs)...)
     return _sum_blocks(T, ref, qs)
 end
 
@@ -816,6 +817,10 @@ end
 function _sum_tlarrays_from_ref(ref::AbstractTLArray{TR, QD, N, RD, QT, PS, M, RMTR},
                                 qs::Vector{AbstractTLArray}) where {TR, QD, N, RD, QT, PS, M, RMTR}
     for q in qs
+        # one subtype test per input: the type parameters are QD, N, RD, the q-label type, the
+        # product symmetry and M, so it is the property-by-property check (each property a
+        # dynamic call on the abstract element: 9% of a stiff heat BUG step, hov12kw profile)
+        q isa AbstractTLArray{<:Number, QD, N, RD, QT, PS, M} && continue
         q isa AbstractTLArray{<:Number} || throw(ArgumentError("TLArray sum entries must have numeric RMT element types"))
         ndims(q) == QD && nsymms(q) == N && _sum_rmt_rank(q) == RD &&
             qlabeltype(q) == QT && productsymm(q) === PS &&

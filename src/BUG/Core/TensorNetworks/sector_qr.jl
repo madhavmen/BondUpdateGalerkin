@@ -96,6 +96,7 @@ function _sector_qr(sketch, fl::Int; pivoted::Bool = true)
             _block_matrix(block, perm, prod(size(block, leg) for leg in others), columns) for
             block in blocks
         ]
+        # `permutedims` copied every block, so `stacked` is ours: factorised in place (`qr!`)
         stacked = reduce(vcat, matrices)
         size(stacked, 1) == 0 && continue
         push!(
@@ -106,7 +107,7 @@ function _sector_qr(sketch, fl::Int; pivoted::Bool = true)
                 sizes = map(size, blocks),
                 rows = map(matrix -> size(matrix, 1), matrices),
                 perm = perm,
-                factorization = pivoted ? qr(stacked, ColumnNorm()) : qr(stacked),
+                factorization = pivoted ? qr!(stacked, ColumnNorm()) : qr!(stacked),
                 pivoted = pivoted,
             ),
         )
