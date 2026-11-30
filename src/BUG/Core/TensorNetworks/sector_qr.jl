@@ -122,9 +122,19 @@ The leading `ranks[q]` columns of sector `q`'s `Q` ([`_sector_qr`](@ref)), cut b
 arrow convention (`align_charge`), so `[frame | orthonormal_basis]` direct-sums directly. An
 unpivoted sector's columns are turned by the phases of `R`'s diagonal, so that `Q` follows the
 columns it orthonormalises (`Q ~ sketch` for a nearly orthonormal one); a column with a zero pivot
-is zero, as the polar factor keeps an exactly rank-deficient frame so.
+is zero, as the polar factor keeps an exactly rank-deficient frame so. `keep_leg = true` keeps
+`sketch`'s own leg `fl` -- its index and its sectors' order -- for a basis that replaces `sketch`
+column for column (every column kept).
 """
-function _qr_columns(sketch, fl::Int, ref::TLIndex, tag::AbstractString, sectors, ranks)
+function _qr_columns(
+    sketch,
+    fl::Int,
+    ref::TLIndex,
+    tag::AbstractString,
+    sectors,
+    ranks;
+    keep_leg::Bool = false,
+)
     leg_count = length(Telum.inds(sketch))
     others = Tuple(leg for leg = 1:leg_count if leg != fl)
     symmetries = symm(sketch)
@@ -165,11 +175,12 @@ function _qr_columns(sketch, fl::Int, ref::TLIndex, tag::AbstractString, sectors
     end
     kept_blocks === nothing && return nothing
     wmat_data, wmat_info = Telum._copy_wmat_storage(sketch, kept_slots; deep = true)
-    inds = ntuple(
-        leg ->
-            leg == fl ? TLIndex(tag, ref.dir, ref.plev, 0, ref.dual) : Telum.inds(sketch)[leg],
-        leg_count,
-    )
+    if keep_leg
+        position = Dict(entry[1] => index for (index, entry) in enumerate(Telum.spaces(sketch)[fl]))
+        sort!(space; by = entry -> position[entry[1]])
+    end
+    new_leg = keep_leg ? Telum.inds(sketch)[fl] : TLIndex(tag, ref.dir, ref.plev, 0, ref.dual)
+    inds = ntuple(leg -> leg == fl ? new_leg : Telum.inds(sketch)[leg], leg_count)
     spaces = ntuple(leg -> leg == fl ? space : copy(Telum.spaces(sketch)[leg]), leg_count)
     return TLArray(symmetries, kept_labels, wmat_data, wmat_info, kept_blocks, inds, spaces)
 end
@@ -219,6 +230,12 @@ weights (the sketch's probe columns `n_q`, so the estimate is `_sample_residual`
 tail_q / n_q)`; `1` for an exact tail). Directions are taken strongest first across sectors (the
 largest `row_weight / n_q` next) until the estimate fits `allowance` or `cap` are kept; a sector
 offers only its first `eligible[q]` rows (pivots above the numerical floor).
+
+The tail is read off suffix sums accumulated from the smallest row up, never as the total minus
+the kept rows: the rows of a graded `R` span many orders, and the difference cancels to roundoff
+(~eps times the total) long before the tail is small. MEASURED (stiff 2^8-point heat step, hov10diag2
+18328901): the difference reached zero at 8 of 16 rows, so a zero budget cut the bond to 8 and
+lost 6e-10 of the state.
 """
 function _tail_ranks(
     row_weights::AbstractVector,
@@ -227,14 +244,17 @@ function _tail_ranks(
     allowance::Float64,
     cap::Int,
 )
+    # suffixes[q][k]: the weight of sector q's rows k, k+1, ..., summed smallest first
+    suffixes = [
+        reverse(cumsum(reverse(weights ./ columns))) for
+        (weights, columns) in zip(row_weights, column_counts)
+    ]
     kept = zeros(Int, length(row_weights))
-    remaining = sum(
-        sum(weights; init = 0.0) / columns for
-        (weights, columns) in zip(row_weights, column_counts);
-        init = 0.0,
-    )
+    tail_beyond(sector) =
+        kept[sector] < length(suffixes[sector]) ? suffixes[sector][kept[sector]+1] : 0.0
+    remaining() = sum(tail_beyond(sector) for sector in eachindex(suffixes); init = 0.0)
     total = 0
-    while remaining > allowance^2 && total < cap
+    while remaining() > allowance^2 && total < cap
         best_sector, best_gain = 0, 0.0
         for sector in eachindex(row_weights)
             next_row = kept[sector] + 1
@@ -245,7 +265,6 @@ function _tail_ranks(
         best_sector == 0 && break     # no independent direction left
         kept[best_sector] += 1
         total += 1
-        remaining -= best_gain
     end
     return kept
 end
@@ -302,7 +321,8 @@ function _exact_tail_ranks(
         ranks = _tail_ranks(row_weights, unit_counts, eligible, 0.0, 1)
     end
     tail2 = sum(
-        sum(weights[(rank+1):end]; init = 0.0) for (weights, rank) in zip(row_weights, ranks);
+        sum(reverse(weights[(rank+1):end]); init = 0.0) for
+        (weights, rank) in zip(row_weights, ranks);
         init = 0.0,
     )
     return ranks, scale * sqrt(tail2)
@@ -326,8 +346,8 @@ built in `ref`'s arrow convention (default: leg `fl` itself), and is orthonormal
 is how many leading columns each sector keeps (default every nonzero pivot: lossless). `kept` and
 `discarded` are the squared weights of the kept and the dropped rows of the `R` factors -- exact,
 since the dropped rows of an upper-triangular `R` hold the whole projection residual. `carry =
-false` skips `carried` (`nothing`) for a caller that wants only the basis. `nothing` when no block
-is defined or nothing is kept.
+false` skips `carried` (`nothing`) for a caller that wants only the basis; `keep_leg` is
+[`_qr_columns`](@ref)'s. `nothing` when no block is defined or nothing is kept.
 """
 function _qr_split(
     tensor,
@@ -337,6 +357,7 @@ function _qr_split(
     pivoted::Bool = true,
     ref::Union{Nothing,TLIndex} = nothing,
     carry::Bool = true,
+    keep_leg::Bool = false,
 )
     _require_abelian_factorization()
     leg_count = length(Telum.inds(tensor))
@@ -348,7 +369,7 @@ function _qr_split(
     factorizations = [sector.factorization for sector in sectors]
     kept_ranks = ranks(factorizations)
     leg_ref = ref === nothing ? Telum.inds(tensor)[fl] : ref
-    isometry = _qr_columns(tensor, fl, leg_ref, tag, sectors, kept_ranks)
+    isometry = _qr_columns(tensor, fl, leg_ref, tag, sectors, kept_ranks; keep_leg = keep_leg)
     isometry === nothing && return nothing
     others = Tuple(leg for leg = 1:leg_count if leg != fl)
     carried =
@@ -360,13 +381,13 @@ function _qr_split(
         sum(weights[1:rank]; init = 0.0) for (weights, rank) in zip(row_weights, kept_ranks);
         init = 0.0,
     )
-    total = sum(sum(weights; init = 0.0) for weights in row_weights; init = 0.0)
-    return (
-        isometry = TLArray(isometry),
-        carried = carried,
-        kept = kept,
-        discarded = max(total - kept, 0.0),
+    # the dropped rows summed directly, smallest first: `total - kept` cancels (`_tail_ranks`)
+    discarded = sum(
+        sum(reverse(weights[(rank+1):end]); init = 0.0) for
+        (weights, rank) in zip(row_weights, kept_ranks);
+        init = 0.0,
     )
+    return (isometry = TLArray(isometry), carried = carried, kept = kept, discarded = discarded)
 end
 
 """

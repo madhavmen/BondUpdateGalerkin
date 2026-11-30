@@ -42,21 +42,19 @@ end
     _qr_orthonormal_frame(frame, side) -> the frame orthonormalised in column order
 
 [`_polar_frame`](@ref)'s QR form: every column of `frame` kept (all of each sector's `Q`, a zero
-pivot giving a zero column), on `frame`'s own frame leg (its tag and arrow; the sectors in the
-order the blocks are stored).
+pivot giving a zero column), on `frame`'s own frame leg (its index and its sectors' order).
 """
 function _qr_orthonormal_frame(frame, side::Symbol)
-    fl = side === :left ? 3 : 1
-    frame_leg = Telum.inds(frame)[fl]
     split = _qr_split(
         frame,
-        fl,
+        side === :left ? 3 : 1,
         _TAG_POL_A;
         ranks = factorizations -> [size(factorization.R, 1) for factorization in factorizations],
         pivoted = false,
+        carry = false,
+        keep_leg = true,
     )
-    split === nothing && return frame
-    return TLArray(setitag(split.isometry, fl, frame_leg.itags))
+    return split === nothing ? frame : split.isometry
 end
 
 """

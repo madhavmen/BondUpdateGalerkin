@@ -24,6 +24,7 @@ import BondUpdateGalerkin.BUG:
     _qr_split,
     _isometry_split,
     _exact_tail_ranks,
+    _tail_ranks,
     _qr_orthonormal_frame,
     _randomize_like,
     _trajectory_coefficients_rrqr
@@ -83,6 +84,19 @@ isometry_defect(isometry, fl) =
             ComplexF64(-0.1im);
             factorization = :lu,
         )
+    end
+
+    # The tail of a graded R is summed from the smallest row up: `16 + 1e-17 + 1e-18` rounds to 16,
+    # so the total-minus-kept difference called the tail zero after one row (hov10diag2 18328901:
+    # a zero budget cut a stiff heat bond from 16 to 8 and lost 6e-10 of the state).
+    @testset "_tail_ranks: graded rows, no cancellation" begin
+        graded = [[16.0, 1e-17, 1e-18]]
+        @test _tail_ranks(graded, [1], [3], 0.0, 8) == [3]
+        @test _tail_ranks(graded, [1], [3], sqrt(1.5e-18), 8) == [2]
+        @test _tail_ranks(graded, [1], [3], sqrt(1.2e-17), 8) == [1]
+        graded_matrix = Matrix(Diagonal([4.0, 1e-8, 1e-9]))
+        ranks, tail = _exact_tail_ranks([qr(graded_matrix, ColumnNorm())], 1.0, 0.0, 8)
+        @test ranks == [3] && tail == 0.0
     end
 
     @testset "_qr_split: lossless and exact tails, symmetry $symmetry" for symmetry in (:U1, :none)
