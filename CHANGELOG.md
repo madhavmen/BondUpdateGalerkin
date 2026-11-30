@@ -23,8 +23,16 @@ minor version may change the public API.
   `Randomised/dd_cbe.jl` to Core. Still SVD: `fusion_basis` (an orthonormal basis of an exact
   identity map, for its leg convention), and on the nonlinear QTT path the elementwise products
   (`QTTS/Elementwise/products.jl`) and the GMRES recycling, whose QR form is in place but runs
-  outside the step's scope. Heat driver: `HD_FACTORIZATION`. Test: `test_sector_qr.jl`. NOT yet
-  graded on the cluster.
+  outside the step's scope. Heat driver: `HD_FACTORIZATION`. Test: `test_sector_qr.jl`.
+  Fix (`_tail_ranks`, shared with the randomised expansion's RRQR picks): a tail is now the suffix
+  sum of the dropped rows, smallest first. Total minus kept cancelled on a graded `R` (row weights
+  16 down to 1e-31). At a zero budget a stiff QTT heat bond (2^8, Z2 and none) was then cut from
+  16 to 8, losing 6e-10 of the state while reporting zero (`test_parity`: 4.9e-9 against the SVD's
+  3.2e-13). `_qr_split` now sums its discarded rows directly.
+  Graded (cluster, full suite 6896/6896): XX against the dense evolution (L = 8, domain wall and
+  Neel, orders 1 and 2, U(1) and none) gives the SVD's error to about 1e-9 relative at equal
+  ranks (8, 8, 14, 11); the compression alone holds the same budget as the SVD (error 1.4936e-3,
+  reported 1.8526e-3); `test_parity` (stiff heat) passes at its SVD bounds.
 
 ### Added (experimental, default off: no numerical change)
 
