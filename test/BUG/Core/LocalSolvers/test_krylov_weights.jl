@@ -102,6 +102,40 @@ end
         @test checked > 30
     end
 
+    # A Hermitian Hessenberg (every Lanczos chain) is integrated in its eigenbasis; any other by
+    # products with exp(spacing * shifted). One ulp of asymmetry sends the same matrix down the
+    # second path, so the two must agree to rounding: stiff heat (the panel cap, 8193 nodes), mild
+    # heat, and a unitary step, both normalisations. The floor: up to 8192 products of a unit-norm
+    # propagator leave ~1e-12 of |f| (absolute), times |tau| beta_k.
+    @testset "eigenbasis and product paths of the residual integral agree" begin
+        cases = (
+            (heat_laplacian(63, 1.0), ComplexF64(0.5)),          # ||tau A|| ~ 8e3: panel cap
+            (heat_laplacian(31, 1.0), ComplexF64(0.01)),         # mild
+            (heat_laplacian(31, 1.0), ComplexF64(-0.002im)),     # unitary
+        )
+        compared = 0
+        for (generator, tau) in cases
+            basis, hessenberg = arnoldi_decomposition(generator, heat_seed(size(generator, 1)), 12)
+            lanczos = (hessenberg + hessenberg') / 2              # exactly Hermitian, as a chain's
+            for step = 1:11, state_seed in (true, false)
+                tridiagonal = zeros(ComplexF64, step + 1, step + 1)
+                tridiagonal[1:step, 1:step] = lanczos[1:step, 1:step]
+                tridiagonal[step+1, step] = hessenberg[step+1, step]
+                step == 1 && continue
+                perturbed = copy(tridiagonal)
+                perturbed[1, 2] = nextfloat(real(perturbed[1, 2]))
+                @test ishermitian(tridiagonal[1:step, 1:step])
+                @test !ishermitian(perturbed[1:step, 1:step])
+                spectral = _kry_weight(tridiagonal, step, tau; state_seed = state_seed)
+                products = _kry_weight(perturbed, step, tau; state_seed = state_seed)
+                floor = 1e-11 * abs(tau) * abs(tridiagonal[step+1, step])
+                @test spectral ≈ products rtol = 1e-8 atol = floor
+                compared += 1
+            end
+        end
+        @test compared == 3 * 10 * 2
+    end
+
     @testset "the root's tail is guarded over the step" begin
         # Lanczos from e1 on [0 pi 0; pi 0 1; 0 1 0]: T_2 = [0 pi; pi 0] has
         # [exp(-i T_2)]_{2,1} = -i sin(pi) = 0, so the endpoint stops at depth 2 with an O(1) error

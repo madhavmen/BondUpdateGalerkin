@@ -79,12 +79,60 @@ function _kry_weight(
     next_generator !== nothing && _is_skew(next_generator) && (next_generator = nothing)
     # |f(s)| is the last entry of exp(s tau H_k) e_1; the defect it leaves carries beta_k
     return beta * _residual_integral(
-        column -> abs(column[krylov_step]),
-        tau .* Hm[1:krylov_step, 1:krylov_step],
+        krylov_step,
+        Hm[1:krylov_step, 1:krylov_step],
         tau;
         state_seed = state_seed,
         propagation_generator = next_generator,
     )
+end
+
+"""
+    _entry_magnitudes(operator, shifted, sigma, tau, spacing, intervals, entry)
+        -> (magnitudes, final_norm)
+
+`|[exp(j spacing shifted) e_1]_entry|` for `j = 0..intervals`, and `||exp(intervals spacing shifted)
+e_1||`, where `shifted = tau operator - sigma I`. A Hermitian `operator` (every Lanczos chain) is
+evaluated in its eigenbasis, `exp(s shifted) e_1 = Q exp(s (tau Lambda - sigma)) Q' e_1`: O(k) per
+node and no matrix exponential, where repeated products with `exp(spacing shifted)` cost O(k^2)
+per node and allocated a column each (22% of a stiff heat step, hov11rrqr profile: up to 8193
+nodes per weight, one weight per chain step). The two agree to rounding. Otherwise (Arnoldi's
+Hessenberg) the products are kept, into two reused columns, with unchanged arithmetic.
+"""
+function _entry_magnitudes(
+    operator::AbstractMatrix,
+    shifted::AbstractMatrix,
+    sigma::Real,
+    tau::ComplexF64,
+    spacing::Float64,
+    intervals::Int,
+    entry::Int,
+)
+    magnitudes = Vector{Float64}(undef, intervals + 1)
+    if ishermitian(operator)
+        spectrum = eigen(Hermitian(Matrix{ComplexF64}(operator)))
+        # the modes exp(s (tau lambda_j - sigma)) (Q' e_1)_j; Re(tau lambda_j - sigma) <= 0
+        growth = exp.(spacing .* (tau .* spectrum.values .- sigma))
+        modes = conj.(spectrum.vectors[1, :])
+        readout = spectrum.vectors[entry, :]
+        for node = 0:intervals
+            node > 0 && (modes .*= growth)
+            magnitudes[node+1] = abs(transpose(readout) * modes)
+        end
+        return magnitudes, norm(modes)                    # Q is unitary
+    end
+    propagator = exp(spacing .* shifted)
+    column = zeros(ComplexF64, size(shifted, 1))          # exp(s * shifted) e_1, from s = 0
+    column[1] = 1
+    next_column = similar(column)
+    for node = 0:intervals
+        if node > 0
+            mul!(next_column, propagator, column)
+            column, next_column = next_column, column
+        end
+        magnitudes[node+1] = abs(column[entry])
+    end
+    return magnitudes, norm(column)
 end
 
 "Whether `generator` (`tau` times a projected operator) is skew-Hermitian: a unitary propagator."
@@ -103,9 +151,13 @@ function _log_propagation(shifted::AbstractMatrix, sigma::Real, spacing::Float64
     propagator = exp(spacing .* shifted)
     column = zeros(ComplexF64, size(shifted, 1))
     column[end] = 1
+    next_column = similar(column)
     log_norms = Vector{Float64}(undef, intervals + 1)
     for node = 0:intervals
-        node > 0 && (column = propagator * column)
+        if node > 0
+            mul!(next_column, propagator, column)
+            column, next_column = next_column, column
+        end
         magnitude = norm(column)
         log_norms[node+1] =
             magnitude == 0 ? -Inf : min(0.0, log(magnitude) + node * spacing * sigma)
@@ -114,14 +166,13 @@ function _log_propagation(shifted::AbstractMatrix, sigma::Real, spacing::Float64
 end
 # currently exporing different stopping critera for krylov step
 """
-    _residual_integral(defect_norm, generator, tau; state_seed = true,
+    _residual_integral(entry, operator, tau; state_seed = true,
                        propagation_generator = nothing) -> Float64
 
-`|tau| int_0^1 defect_norm(exp(s M) e_1) ds` for `M = generator` (`tau` times a projected
-operator), in the normalisations of [`_kry_weight`](@ref): absolute for a unitary propagator and
-for a closure frontier, relative to the state's own growth `||exp(M) e_1||` for the state's seed.
-`defect_norm` maps the coefficient column `c(s) = exp(s M) e_1` to the norm of the defect it
-leaves, and must be homogeneous of degree one (`defect_norm(a c) = |a| defect_norm(c)`).
+`|tau| int_0^1 |[exp(s M) e_1]_entry| ds` for `M = tau operator` (`operator` a projected operator),
+in the normalisations of [`_kry_weight`](@ref): absolute for a unitary propagator and for a closure
+frontier, relative to the state's own growth `||exp(M) e_1||` for the state's seed. The column
+`exp(s M) e_1` is sampled by [`_entry_magnitudes`](@ref).
 `propagation_generator = M_next` multiplies the integrand by the estimate
 `min(1, ||exp((1-s) M_next) e_last||)` ([`_log_propagation`](@ref)) of how the defect born at `s`
 is carried to the step's end.
@@ -132,12 +183,13 @@ integrand is evaluated on `exp(s (M - sigma))` so no exponential overflows, and 
 in log space.
 """
 function _residual_integral(
-    defect_norm,
-    generator::AbstractMatrix,
+    entry::Int,
+    operator::AbstractMatrix,
     tau::ComplexF64;
     state_seed::Bool = true,
     propagation_generator::Union{Nothing,AbstractMatrix} = nothing,
 )
+    generator = tau .* operator
     unitary = _is_skew(generator)
     sigma = unitary ? 0.0 : maximum(real, eigvals(generator))
     shifted = generator - sigma * I
@@ -157,15 +209,13 @@ function _residual_integral(
             _log_propagation(next_shifted, next_sigma, 1.0 / intervals, intervals)
     end
     spacing = 1.0 / intervals
-    propagator = exp(spacing .* shifted)
-    column = zeros(ComplexF64, size(generator, 1))   # exp(s * shifted) e_1, from s = 0
-    column[1] = 1
+    magnitudes, final_norm =
+        _entry_magnitudes(operator, shifted, sigma, tau, spacing, intervals, entry)
     log_terms = Vector{Float64}(undef, intervals + 1)
     for node = 0:intervals
-        node > 0 && (column = propagator * column)
         simpson_weight = node == 0 || node == intervals ? 1.0 : (isodd(node) ? 4.0 : 2.0)
-        magnitude = defect_norm(column)
-        # the defect at s: e^{s sigma} defect_norm(exp(s shifted) e_1), weighted by Simpson's rule
+        magnitude = magnitudes[node+1]
+        # the defect at s: e^{s sigma} |[exp(s shifted) e_1]_entry|, weighted by Simpson's rule
         log_terms[node+1] =
             magnitude == 0 ? -Inf :
             log(simpson_weight * spacing / 3 * magnitude) + node * spacing * sigma
@@ -176,9 +226,8 @@ function _residual_integral(
     peak == -Inf && return 0.0
     log_weight = log(abs(tau)) + peak + log(sum(exp(term - peak) for term in log_terms))
     (unitary || !state_seed) && return exp(log_weight)
-    # the state's own seed: relative to its growth ||exp(M) e_1|| = e^sigma ||exp(shifted) e_1||,
-    # and `column` now holds exp(shifted) e_1
-    return exp(log_weight - sigma - log(max(norm(column), floatmin(Float64))))
+    # the state's own seed: relative to its growth ||exp(M) e_1|| = e^sigma ||exp(shifted) e_1||
+    return exp(log_weight - sigma - log(max(final_norm, floatmin(Float64))))
 end
 
 """

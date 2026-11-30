@@ -53,7 +53,8 @@ include(joinpath(@__DIR__, "common.jl"))
 using Printf, Profile
 
 # HD_PROFILE=1: every arm (BUG and each TDVP2 step) runs under the sampling profiler (5 ms) and
-# writes its flat profile to HD_OUT/profile_<arm>_nu<nu>_h<h>.txt; its wall times are then not timings.
+# writes its flat profile to HD_OUT/profile_<arm>_nu<nu>_h<h>.txt and its call tree to
+# profile_tree_<arm>_nu<nu>_h<h>.txt; its wall times are then not timings.
 const PROFILE_RUN = env_int("HD_PROFILE", 0) == 1
 PROFILE_RUN && Profile.init(n = 10_000_000, delay = 0.005)
 
@@ -448,6 +449,16 @@ for nu in DIFFUSIVITIES
                 IOContext(io, :displaysize => (100000, 250)),
                 format = :flat,
                 sortedby = :count,
+                noisefloor = 2,
+                C = false,
+            )
+        end
+        # the call tree: which caller owns a hot kernel (frames under 20 samples = 0.1 s dropped)
+        open(joinpath(OUTPUT_DIR, @sprintf("profile_tree_%s_nu%g_h%g.txt", arm.label, nu, h)), "w") do io
+            Profile.print(
+                IOContext(io, :displaysize => (100000, 400)),
+                format = :tree,
+                mincount = 20,
                 noisefloor = 2,
                 C = false,
             )
