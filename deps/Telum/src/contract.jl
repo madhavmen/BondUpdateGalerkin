@@ -1732,24 +1732,6 @@ function _max_lazy_temp_and_factor_len(q::TLArrayContraction{T, QD, N, RD_out},
 end
 
 """
-    _compute_contraction_sectors_from_sources!(q, arr1, arr2, requested,
-                                               work_items, used1, used2) -> q
-
-Fill selected lazy-contraction result sectors after source sectors are ready.
-
-`q` is the lazy result object whose RMT slots and sector state bits will be
-updated. `arr1` and `arr2` are the source tensors; their sector slots listed in
-`used1` and `used2` have already been recursively computed. `requested`
-contains result sector slots to allocate/fill. `work_items` contains only the
-contribution tuples relevant to those result slots.
-
-The function chooses whether to stream prepared RMT data from one side or cache
-both sides based on estimated prepared-storage sizes. It allocates output RMTs
-only for requested pending sectors, accumulates all independent sector-pair
-contributions, and finally publishes completed sectors under `q.lock`. Sector
-slot numbering is preserved throughout; no compaction or renumbering occurs.
-"""
-"""
     _take_stream_buffer(T, len) -> Vector{T}
     _return_stream_buffer(buffer)
 
@@ -1772,6 +1754,24 @@ function _return_stream_buffer(buffer::Vector{T}) where {T}
     return nothing
 end
 
+"""
+    _compute_contraction_sectors_from_sources!(q, arr1, arr2, requested,
+                                               work_items, used1, used2) -> q
+
+Fill selected lazy-contraction result sectors after source sectors are ready.
+
+`q` is the lazy result object whose RMT slots and sector state bits will be
+updated. `arr1` and `arr2` are the source tensors; their sector slots listed in
+`used1` and `used2` have already been recursively computed. `requested`
+contains result sector slots to allocate/fill. `work_items` contains only the
+contribution tuples relevant to those result slots.
+
+The function chooses whether to stream prepared RMT data from one side or cache
+both sides based on estimated prepared-storage sizes. It allocates output RMTs
+only for requested pending sectors, accumulates all independent sector-pair
+contributions, and finally publishes completed sectors under `q.lock`. Sector
+slot numbering is preserved throughout; no compaction or renumbering occurs.
+"""
 function _compute_contraction_sectors_from_sources!(
     q::TLArrayContraction{RT, QD_out, N, RD_out},
     arr1::AbstractTLArray{T1, QD1, N, RD1, QT, PS, M, RMT1},
