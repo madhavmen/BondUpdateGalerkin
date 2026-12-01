@@ -57,6 +57,48 @@ using Printf, Profile
 # profile_tree_<arm>_nu<nu>_h<h>.txt; its wall times are then not timings.
 const PROFILE_RUN = env_int("HD_PROFILE", 0) == 1
 PROFILE_RUN && Profile.init(n = 10_000_000, delay = 0.005)
+# HD_ALLOC_RATE > 0: every arm runs under the allocation profiler at that sampling rate instead and
+# writes HD_OUT/allocs_<arm>_nu<nu>_h<h>.txt: the sampled bytes and counts (scaled by 1/rate) per
+# innermost BondUpdateGalerkin source line and per innermost Telum line. Where the garbage
+# collector's time is spent says nothing of who allocates; this does. Walls are then not timings.
+const ALLOC_RATE = env_float("HD_ALLOC_RATE", 0.0)
+
+"`(bytes, count)` per site, scaled by 1/rate, for the innermost frame in a `marker` source tree."
+function allocation_sites(allocations, marker::String, rate::Float64)
+    sites = Dict{String,Tuple{Float64,Float64}}()
+    for allocation in allocations
+        frame_index = findfirst(frame -> occursin(marker, string(frame.file)), allocation.stacktrace)
+        site =
+            frame_index === nothing ? "(none)" :
+            let frame = allocation.stacktrace[frame_index]
+                string(basename(string(frame.file)), ":", frame.line, " ", frame.func)
+            end
+        bytes, count = get(sites, site, (0.0, 0.0))
+        sites[site] = (bytes + allocation.size / rate, count + 1 / rate)
+    end
+    return sort!(collect(sites); by = entry -> -entry[2][1])
+end
+
+"Write the allocation report of one profiled run (see `HD_ALLOC_RATE`)."
+function write_allocation_report(path::String, rate::Float64)
+    allocations = Profile.Allocs.fetch().allocs
+    total = sum(allocation.size for allocation in allocations; init = 0) / rate
+    open(path, "w") do io
+        @printf(io, "sampled %d allocations at rate %g: %.3g GB estimated\n", length(allocations), rate, total / 1e9)
+        # the package's own sources, and the vendored Telum's (deps/Telum/src, outside src/)
+        package_root = pkgdir(parentmodule(BUG))
+        markers = (
+            (joinpath(package_root, "src") * "/", "BondUpdateGalerkin"),
+            (joinpath(package_root, "deps", "Telum", "src") * "/", "Telum"),
+        )
+        for (marker, heading) in markers
+            println(io, "== by innermost ", heading, " line (GB, millions of allocations, share)")
+            for (site, (bytes, count)) in first(allocation_sites(allocations, marker, rate), 40)
+                @printf(io, "%9.3f %9.3f %6.1f%%  %s\n", bytes / 1e9, count / 1e6, 100 * bytes / total, site)
+            end
+        end
+    end
+end
 
 haskey(ENV, "HD_OUT") || error("set HD_OUT to the output directory")
 const OUTPUT_DIR = ENV["HD_OUT"]
@@ -441,6 +483,22 @@ for nu in DIFFUSIVITIES
     end
     # one arm at step `h`, under the sampling profiler when HD_PROFILE=1
     function measured_run(arm, h)
+        if ALLOC_RATE > 0
+            Profile.Allocs.clear()
+            profiled = Profile.Allocs.@profile sample_rate = ALLOC_RATE run_arm!(
+                step_rows,
+                snapshot_rows,
+                nu,
+                arm,
+                h,
+                exact_fields,
+            )
+            write_allocation_report(
+                joinpath(OUTPUT_DIR, @sprintf("allocs_%s_nu%g_h%g.txt", arm.label, nu, h)),
+                ALLOC_RATE,
+            )
+            return profiled
+        end
         PROFILE_RUN || return run_arm!(step_rows, snapshot_rows, nu, arm, h, exact_fields)
         Profile.clear()
         profiled = Profile.@profile run_arm!(step_rows, snapshot_rows, nu, arm, h, exact_fields)
