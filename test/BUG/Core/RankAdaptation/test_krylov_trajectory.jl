@@ -245,7 +245,9 @@ accept_all = (_, _, _) -> true
         @info "XX order 2 ranked, frontier trajectory" frontier_error both_error
         @test frontier_error < 1e-4
         @test both_error < 1e-4
-        # the trajectory is ranked against itself: there is no chain order to append it in
+        # the trajectory is ranked against itself: there is no chain order to append it in, so the
+        # sequential (unranked) stage refuses it -- an explicit 0, the default being ranked since
+        # 3af2bd1 (krylov_rank_tol = nothing -> tol_basis)
         for policy in (
             DDQRExpansion(krylov_candidates = :trajectory),
             DDQRExpansion(krylov_frontier_candidates = :trajectory),
@@ -256,6 +258,7 @@ accept_all = (_, _, _) -> true
                 time_step;
                 settings...,
                 order = 2,
+                krylov_rank_tol = 0.0,
                 expansion = policy,
             )
         end

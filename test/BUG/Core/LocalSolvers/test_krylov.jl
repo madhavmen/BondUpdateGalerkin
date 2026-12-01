@@ -343,11 +343,13 @@ end
             @test Telum.spaces(fast) == Telum.spaces(reference)
         end
         @test isempty(Telum.stored_qlabels(Telum._sum_blocks_aligned(cases[3])))
-        # a lone unscaled block is the input's own storage, as the general sum returns it
-        passthrough = Telum._sum_blocks_aligned(cases[4])
+        # a lone block is the input's own storage exactly when the general sum passes it through
+        # (unscaled, same element type), and a copy otherwise
+        passthrough, general = Telum._sum_blocks_aligned(cases[4]), general_sum(cases[4])
         source_slot(key) = findfirst(==(key), Telum.stored_qlabels(second_vector))
         @test all(
-            passthrough.RMTs[slot] === second_vector.RMTs[source_slot(key)] for
+            (passthrough.RMTs[slot] === second_vector.RMTs[source_slot(key)]) ==
+            (general.RMTs[slot] === second_vector.RMTs[source_slot(key)]) for
             (slot, key) in enumerate(Telum.stored_qlabels(passthrough))
         )
         # a conjugated (arrows flipped) or lazy input takes the general path
