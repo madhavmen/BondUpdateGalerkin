@@ -37,7 +37,8 @@ const KRYLOV_CBE_ARMS = Dict(
     :forward => (true, false, false, :stacked, true),
 )
 
-krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
+krylov_cbe_policy(arm; depth = 4, mode = DDQRExpansion().mode) = DDQRExpansion(
+    mode = mode,
     krylov_cbe = KRYLOV_CBE_ARMS[arm][1],
     krylov_cbe_batch = KRYLOV_CBE_ARMS[arm][2],
     krylov_partner = KRYLOV_CBE_ARMS[arm][3],
@@ -219,7 +220,11 @@ krylov_cbe_policy(arm; depth = 4) = DDQRExpansion(
                     maxdim = 64,
                     work_ceiling_rule = :maxdim,
                     rng = MersenneTwister(7),
-                    expansion = krylov_cbe_policy(arm; depth = 0),
+                    # the former method named (USER 12-01: the tests opt out of the ranked
+                    # default): with the ranked Krylov stage and `:rank_adaptive` (3af2bd1) this
+                    # MPDO's trace is off by 1e-4 after 4 steps (hov12dattr2 18368348)
+                    krylov_rank_tol = 0.0,
+                    expansion = krylov_cbe_policy(arm; depth = 0, mode = :rank_tail),
                 )
             end
             checks = mpdo_checks(rho, space)
