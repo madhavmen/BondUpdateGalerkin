@@ -77,7 +77,7 @@ function _trajectory_candidates(
     depth == 0 && return Any[]
     snapshots = _trajectory_snapshots(hessenberg, tau; state_seed = state_seed)
     columns =
-        _uses_rrqr() ? _trajectory_coefficients_rrqr(snapshots, amp, allowance) :
+        _uses_rrqr() ? _trajectory_coefficients_rrqr!(snapshots, amp, allowance) :
         _trajectory_coefficients_svd(snapshots, amp, allowance)
     candidates = Any[]
     for coefficients in eachcol(columns)
@@ -113,12 +113,17 @@ The candidates' coefficients from the pivoted QR `C P = W R`: the leading rows `
 columns of `amp W_r T'` with `R_r R_r' = T' T` (`T` the triangle of the QR of `R_r'`). Their
 Gram is `amp^2 W_r R_r R_r' W_r'`: exactly the trajectory's Gram `C C'` on the kept rows' span.
 """
-function _trajectory_coefficients_rrqr(
+_trajectory_coefficients_rrqr(snapshots::AbstractMatrix, amp::Float64, allowance::Float64) =
+    _trajectory_coefficients_rrqr!(copy(snapshots), amp, allowance)
+
+# The same, factorising `snapshots` in place: `_trajectory_candidates` owns its snapshot matrix
+# (up to k x 8194), whose copy for the QR was 7% of a stiff heat BUG2 step's bytes (hov14alloc).
+function _trajectory_coefficients_rrqr!(
     snapshots::AbstractMatrix,
     amp::Float64,
     allowance::Float64,
 )
-    factor = qr(snapshots, ColumnNorm())
+    factor = qr!(snapshots, ColumnNorm())
     row_norms = vec(sqrt.(sum(abs2, factor.R; dims = 2)))
     kept = something(findfirst(row_norm -> amp * row_norm <= allowance, row_norms), 0) - 1
     kept < 0 && (kept = length(row_norms))

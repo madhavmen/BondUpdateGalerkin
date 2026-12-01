@@ -1649,7 +1649,19 @@ end
 # Construct a TLArray with the same sectors but with all TLIndex fields replaced.
 # inds: NTuple{QD, TLIndex} — one full TLIndex per leg.
 # Arrow directions must match the original TLArray (only itags/lock/plev/dual may differ).
-function TLArray(q::TLArray{T, QD, N, RD}, new_inds::NTuple{QD, TLIndex}) where {T, QD, N, RD}
+TLArray(q::TLArray{T, QD, N, RD}, new_inds::NTuple{QD, TLIndex}) where {T, QD, N, RD} =
+    _relabel(q, new_inds; deep = true)
+
+"""
+    _relabel(q, new_inds; deep) -> TLArray
+
+`q` with the logical indices `new_inds` (same arrows). `deep = true` copies every block (the
+public `TLArray(q, new_inds)`); `deep = false` builds new containers (q-labels, w-matrix storage,
+block vector, flags, spaces) around `q`'s own block arrays, for relabelling a tensor its caller
+owns and nobody writes into -- a prime level dropped from an environment leg copied every block
+of every environment step (11% of the bytes of a stiff heat BUG step, hov14alloc).
+"""
+function _relabel(q::TLArray{T, QD, N, RD}, new_inds::NTuple{QD, TLIndex}; deep::Bool) where {T, QD, N, RD}
     @assert ntuple(l -> new_inds[l].dir, QD) == ntuple(l -> inds(q)[l].dir, QD) "TLArray(q, inds): arrow directions must match the original TLArray on all legs"
     stored_new_inds = ntuple(Val(QD)) do stored_leg
         logical_leg = findfirst(==(stored_leg), stored_perm(q))
@@ -1658,7 +1670,7 @@ function TLArray(q::TLArray{T, QD, N, RD}, new_inds::NTuple{QD, TLIndex}) where 
     end
     return TLArray(Val(:alias_storage_view_state), symm(q), copy(stored_qlabels(q)),
                    _copy_wmat_storage(q; deep=true)...,
-                   _copy_sector_RMTs(q; deep=true),
+                   _copy_sector_RMTs(q; deep=deep),
                    copy(q.isdefined), copy(q.iszero),
                    stored_new_inds, _copy_spaces_tuple(stored_spaces(q)),
                    stored_conj(q), stored_scale(q), stored_perm(q))
@@ -2442,13 +2454,14 @@ Return a tensor with modified prime levels on selected visible legs.
 non-negativity or clamping. Only index metadata changes; sector storage is
 preserved.
 """
-function _modify_plev(q::TLArray{T, QD, N, RD}, legs, modify_fn::Function) where {T, QD, N, RD}
+function _modify_plev(q::TLArray{T, QD, N, RD}, legs, modify_fn::Function;
+                      deep::Bool = true) where {T, QD, N, RD}
     new_inds = collect(inds(q))
     for i in legs
         idx = new_inds[i]
         new_inds[i] = TLIndex(idx.itags, idx.dir, modify_fn(idx.plev), idx.lock, idx.dual)
     end
-    return TLArray(q, Tuple(new_inds))
+    return _relabel(q, Tuple(new_inds); deep = deep)
 end
 
 """

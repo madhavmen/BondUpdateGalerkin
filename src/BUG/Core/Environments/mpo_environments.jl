@@ -357,8 +357,14 @@ from the ket while both are open; once it has replaced a link leg it
 must carry that link's original prime level again.
 """
 #
-# `prime` returns a tensor the caller owns; it needs no further copy.
+# `prime` returns a tensor the caller owns; it needs no further copy. A concrete tensor is
+# relabelled around its own blocks (`Telum._relabel`, `deep = false`): every caller hands over a
+# fresh contraction result and keeps no other reference, and nothing writes into a block, while
+# `prime` copied every block of every environment step (11% of a stiff heat BUG step's bytes,
+# hov14alloc).
 _unprime(tensor, leg::Int) = prime(tensor, leg; inc = -1)
+_unprime(tensor::TLArray, leg::Int) =
+    Telum._modify_plev(tensor, (leg,), level -> max(0, level - 1); deep = false)
 
 """
     _env_on_link(tensor, environment, leg) -> TLArray

@@ -362,6 +362,40 @@ end
     set_symmetry!(:U1)
 end
 
+@testset "relabel without block copies; contraction scratch reuse" begin
+    # `_unprime` on a concrete tensor relabels around its own blocks (Telum._relabel, deep = false):
+    # the indices and values of `prime(...; inc = -1)`, the input's labels untouched. A contraction's
+    # streamed operand goes through a task-local scratch vector: results equal with an empty pool and
+    # with a stale, smaller buffer in it (the stiff heat step itself is graded in the timing jobs).
+    for symmetry in (:U1, :none)
+        set_symmetry!(symmetry)
+        state = mps_sum(domain_wall_state(4), neel_state(4))
+        canonical!(state, 2)
+        frame = bond_frame(state, 2)
+        site_tensor = TLArray(frame.U0 * frame.S0)
+        primed = prime(site_tensor, 1)
+        original_inds = Telum.inds(primed)
+        relabelled = BUG._unprime(primed, 1)
+        reference = prime(primed, 1; inc = -1)
+        @test Telum.inds(relabelled) == Telum.inds(reference)
+        @test Telum.inds(primed) == original_inds
+        @test norm(TLArray(relabelled - reference)) == 0
+        @test all(
+            relabelled.RMTs[slot] === primed.RMTs[slot] for
+            slot in eachindex(primed.RMTs) if primed.isdefined[slot]
+        )
+        pool() = get(task_local_storage(), :telum_stream_buffers, nothing)
+        contracted() = TLArray(contract(site_tensor', (1, 2), site_tensor, (1, 2)))
+        pool() === nothing || empty!(pool())
+        fresh = contracted()
+        pool() === nothing || (pool()[ComplexF64] = zeros(ComplexF64, 1))   # stale and too small
+        reused = contracted()
+        again = contracted()
+        @test norm(TLArray(reused - fresh)) == 0 && norm(TLArray(again - fresh)) == 0
+    end
+    set_symmetry!(:U1)
+end
+
 @testset "root stability functions: A-stability, L-stability, classical order" begin
     # the negative real axis from -1e-3 to -1e8; `-10.0 .^ x` would raise the literal -10.0
     zs = vcat(-(10.0 .^ range(-3, 8; length = 60)), 0.0)

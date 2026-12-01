@@ -1749,6 +1749,29 @@ only for requested pending sectors, accumulates all independent sector-pair
 contributions, and finally publishes completed sectors under `q.lock`. Sector
 slot numbering is preserved throughout; no compaction or renumbering occurs.
 """
+"""
+    _take_stream_buffer(T, len) -> Vector{T}
+    _return_stream_buffer(buffer)
+
+The streamed operand of a contraction is prepared into a scratch vector that lives only for the
+call: one per element type and task, taken out of the task's pool while in use (a nested call on
+the same task finds none and allocates its own) and handed back after. A fresh buffer per call
+was 19% of the bytes of a stiff heat BUG step (hov14alloc). An exception skips the hand-back; the
+next call allocates.
+"""
+function _take_stream_buffer(::Type{T}, len::Int) where {T}
+    pool = get!(Dict{DataType, Any}, task_local_storage(), :telum_stream_buffers)::Dict{DataType, Any}
+    buffer = pop!(pool, T, nothing)
+    (buffer === nothing || length(buffer) < len) && return Vector{T}(undef, len)
+    return buffer::Vector{T}
+end
+
+function _return_stream_buffer(buffer::Vector{T}) where {T}
+    pool = get!(Dict{DataType, Any}, task_local_storage(), :telum_stream_buffers)::Dict{DataType, Any}
+    pool[T] = buffer
+    return nothing
+end
+
 function _compute_contraction_sectors_from_sources!(
     q::TLArrayContraction{RT, QD_out, N, RD_out},
     arr1::AbstractTLArray{T1, QD1, N, RD1, QT, PS, M, RMT1},
@@ -1804,7 +1827,7 @@ function _compute_contraction_sectors_from_sources!(
     if streaming_side == 1
         slot_to_cache2 = _compact_cache_index(used2, sector_count(arr2))
         cache2 = Vector{Tuple{PermutedRMT2, T2}}(undef, length(used2))
-        buffer = Vector{T1}(undef, max_stream_len)
+        buffer = _take_stream_buffer(T1, max_stream_len)
         pos = firstindex(work_items)
         while pos <= lastindex(work_items)
             idx1 = work_items[pos][1]
@@ -1823,10 +1846,11 @@ function _compute_contraction_sectors_from_sources!(
             end
             pos = next_pos
         end
+        _return_stream_buffer(buffer)
     elseif streaming_side == 2
         slot_to_cache1 = _compact_cache_index(used1, sector_count(arr1))
         cache1 = Vector{Tuple{PermutedRMT1, T1}}(undef, length(used1))
-        buffer = Vector{T2}(undef, max_stream_len)
+        buffer = _take_stream_buffer(T2, max_stream_len)
         pos = firstindex(work_items)
         while pos <= lastindex(work_items)
             idx2 = work_items[pos][2]
@@ -1845,6 +1869,7 @@ function _compute_contraction_sectors_from_sources!(
             end
             pos = next_pos
         end
+        _return_stream_buffer(buffer)
     else
         slot_to_cache1 = _compact_cache_index(used1, sector_count(arr1))
         slot_to_cache2 = _compact_cache_index(used2, sector_count(arr2))
