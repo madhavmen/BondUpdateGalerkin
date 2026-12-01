@@ -88,11 +88,12 @@ function _kry_weight(
 end
 
 """
-    _entry_magnitudes(operator, shifted, sigma, tau, spacing, intervals, entry)
+    _entry_magnitudes(spectrum, shifted, sigma, tau, spacing, intervals, entry)
         -> (magnitudes, final_norm)
 
 `|[exp(j spacing shifted) e_1]_entry|` for `j = 0..intervals`, and `||exp(intervals spacing shifted)
-e_1||`, where `shifted = tau operator - sigma I`. A Hermitian `operator` (every Lanczos chain) is
+e_1||`, where `shifted = tau operator - sigma I`. A Hermitian `operator` (every Lanczos chain; its
+`spectrum = eigen(Hermitian(operator))`, else `nothing`) is
 evaluated in its eigenbasis, `exp(s shifted) e_1 = Q exp(s (tau Lambda - sigma)) Q' e_1`: O(k) per
 node and no matrix exponential, where repeated products with `exp(spacing shifted)` cost O(k^2)
 per node and allocated a column each (22% of a stiff heat step, hov11rrqr profile: up to 8193
@@ -100,7 +101,7 @@ nodes per weight, one weight per chain step). The two agree to rounding. Otherwi
 Hessenberg) the products are kept, into two reused columns, with unchanged arithmetic.
 """
 function _entry_magnitudes(
-    operator::AbstractMatrix,
+    spectrum::Union{Nothing,Eigen},
     shifted::AbstractMatrix,
     sigma::Real,
     tau::ComplexF64,
@@ -109,8 +110,7 @@ function _entry_magnitudes(
     entry::Int,
 )
     magnitudes = Vector{Float64}(undef, intervals + 1)
-    if ishermitian(operator)
-        spectrum = eigen(Hermitian(Matrix{ComplexF64}(operator)))
+    if spectrum !== nothing
         # the modes exp(s (tau lambda_j - sigma)) (Q' e_1)_j; Re(tau lambda_j - sigma) <= 0
         growth = exp.(spacing .* (tau .* spectrum.values .- sigma))
         modes = conj.(spectrum.vectors[1, :])
@@ -191,7 +191,13 @@ function _residual_integral(
 )
     generator = tau .* operator
     unitary = _is_skew(generator)
-    sigma = unitary ? 0.0 : maximum(real, eigvals(generator))
+    # a Hermitian operator's eigenpairs serve both the shift and the sampling: no general
+    # eigensolve of the generator (4% of a stiff heat BUG2 step, hov13sum2)
+    spectrum = ishermitian(operator) ? eigen(Hermitian(Matrix{ComplexF64}(operator))) : nothing
+    sigma =
+        unitary ? 0.0 :
+        spectrum === nothing ? maximum(real, eigvals(generator)) :
+        maximum(real, tau .* spectrum.values)
     shifted = generator - sigma * I
     intervals = 2 * clamp(ceil(Int, 2 * opnorm(shifted, 1)), 8, _RESIDUAL_MAX_PANELS)
     # `propagation_generator` (`krylov_weight = :propagated`): the defect born at `s` is carried
@@ -210,7 +216,7 @@ function _residual_integral(
     end
     spacing = 1.0 / intervals
     magnitudes, final_norm =
-        _entry_magnitudes(operator, shifted, sigma, tau, spacing, intervals, entry)
+        _entry_magnitudes(spectrum, shifted, sigma, tau, spacing, intervals, entry)
     log_terms = Vector{Float64}(undef, intervals + 1)
     for node = 0:intervals
         simpson_weight = node == 0 || node == intervals ? 1.0 : (isodd(node) ? 4.0 : 2.0)

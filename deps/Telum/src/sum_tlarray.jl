@@ -743,9 +743,9 @@ _sum_input_vector(qs) = collect(AbstractTLArray, qs)
 """
     _sum_blocks_aligned(qs) -> TLArray or nothing
 
-The sum of concrete `TLArray`s without stored w-matrices (abelian charges or none) that share the
-first one's stored indices and spaces, with identity leg permutations, no deferred conjugation and
-dense blocks: block by block, `sum_i scale_i * block_i` over the inputs holding the block, in input
+The sum of concrete `TLArray`s of one concrete type, without stored w-matrices (abelian charges or
+none) and with dense blocks, that share the first one's stored indices and spaces, with identity
+leg permutations and no deferred conjugation: block by block, `sum_i scale_i * block_i` over the inputs holding the block, in input
 order, the sectors in sorted q-label order, an exactly zero result dropped and a lone unscaled
 block passed through -- what [`_sum_tlarrays_aligned`](@ref) returns for them. Its sector table,
 w-matrix slots and per-contribution `mul!` with a 1x1 factor are skipped: without w-matrices every
@@ -753,36 +753,33 @@ factor is the identity, and the complex-by-real `mul!` took generic loops (the K
 stiff heat BUG step). Returns `nothing` otherwise, for the general path.
 """
 function _sum_blocks_aligned(qs::Vector{AbstractTLArray})
-    ref = qs[1]
-    T = _tlarray_eltype(ref)
+    # one concrete type for every input (a Krylov update's), so the loops below are type-stable;
+    # `===` on the types, as a subtype test per input cost more than the sum (hov13sum2 profile)
+    concrete = typeof(qs[1])
     for q in qs
-        _sum_blocks_eligible(ref, q) || return nothing
-        T = promote_type(T, _tlarray_eltype(q))
+        typeof(q) === concrete || return nothing
     end
-    return _sum_blocks(T, ref, qs)
+    return _sum_blocks(qs[1], qs)
 end
 
-_sum_blocks_eligible(ref, q) = false
-function _sum_blocks_eligible(ref::TLArray{TR, QD, N, RD, QT, PS, 0},
-                              q::TLArray{TQ, QD, N, RD, QT, PS, 0}) where {TR, TQ, QD, N, RD, QT, PS}
+_sum_blocks(ref, qs) = nothing
+function _sum_blocks(ref::R, qs::Vector{AbstractTLArray}) where {
+        T, QD, N, RD, QT, PS, R<:TLArray{T, QD, N, RD, QT, PS, 0, Array{T, RD}}}
     identity_perm = ntuple(identity, Val(QD))
-    (stored_perm(ref) == identity_perm && stored_perm(q) == identity_perm) || return false
-    (stored_conj(ref) || stored_conj(q)) && return false
-    (stored_inds(q) == stored_inds(ref) && stored_spaces(q) == stored_spaces(ref)) || return false
-    for slot in sector_slots(q)
-        (q.iszero[slot] || !q.isdefined[slot]) && continue
-        q.RMTs[slot] isa Array || return false
+    for input in qs
+        q = input::R
+        stored_perm(q) == identity_perm || return nothing
+        stored_conj(q) && return nothing
+        stored_inds(q) == stored_inds(ref) || return nothing
+        stored_spaces(q) === stored_spaces(ref) || stored_spaces(q) == stored_spaces(ref) ||
+            return nothing
     end
-    return true
-end
-
-function _sum_blocks(::Type{T}, ref::TLArray{TR, QD, N, RD, QT, PS, 0},
-                     qs::Vector{AbstractTLArray}) where {T, TR, QD, N, RD, QT, PS}
     # a sector's first contribution waits as (scale, block); a second one opens its sum
-    first_contribution = Dict{NTuple{QD, QT}, Tuple{T, Array}}()
+    first_contribution = Dict{NTuple{QD, QT}, Tuple{T, Array{T, RD}}}()
     sums = Dict{NTuple{QD, QT}, Array{T, RD}}()
-    for q in qs
-        scale = convert(T, stored_scale(q))
+    for input in qs
+        q = input::R
+        scale = stored_scale(q)
         for (slot, key) in enumerate(stored_qlabels(q))
             (q.iszero[slot] || !q.isdefined[slot]) && continue
             block = q.RMTs[slot]
@@ -804,7 +801,7 @@ function _sum_blocks(::Type{T}, ref::TLArray{TR, QD, N, RD, QT, PS, 0},
         end
     end
     for (key, (scale, block)) in first_contribution
-        sums[key] = block isa Array{T, RD} && scale == one(T) ? block :
+        sums[key] = scale == one(T) ? block :
                     (total = Array{T, RD}(undef, size(block)); total .= scale .* block; total)
     end
     result_keys = sort!([key for (key, total) in sums if !_sum_rmt_iszero(total)])
@@ -816,11 +813,13 @@ end
 
 function _sum_tlarrays_from_ref(ref::AbstractTLArray{TR, QD, N, RD, QT, PS, M, RMTR},
                                 qs::Vector{AbstractTLArray}) where {TR, QD, N, RD, QT, PS, M, RMTR}
+    ref isa AbstractTLArray{<:Number} ||
+        throw(ArgumentError("TLArray sum entries must have numeric RMT element types"))
     for q in qs
-        # one subtype test per input: the type parameters are QD, N, RD, the q-label type, the
-        # product symmetry and M, so it is the property-by-property check (each property a
-        # dynamic call on the abstract element: 9% of a stiff heat BUG step, hov12kw profile)
-        q isa AbstractTLArray{<:Number, QD, N, RD, QT, PS, M} && continue
+        # an input of the reference's own concrete type passes every check below; `===` on the
+        # types is a pointer compare, where each property is a dynamic call on the abstract element
+        # (9% of a stiff heat BUG step, hov12kw) and a subtype test is slower still (hov13sum2)
+        typeof(q) === typeof(ref) && continue
         q isa AbstractTLArray{<:Number} || throw(ArgumentError("TLArray sum entries must have numeric RMT element types"))
         ndims(q) == QD && nsymms(q) == N && _sum_rmt_rank(q) == RD &&
             qlabeltype(q) == QT && productsymm(q) === PS &&
