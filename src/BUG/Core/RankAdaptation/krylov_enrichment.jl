@@ -192,8 +192,9 @@ function _residual_integral(
     generator = tau .* operator
     unitary = _is_skew(generator)
     # a Hermitian operator's eigenpairs serve both the shift and the sampling: no general
-    # eigensolve of the generator (4% of a stiff heat BUG2 step, hov13sum2)
-    spectrum = ishermitian(operator) ? eigen(Hermitian(Matrix{ComplexF64}(operator))) : nothing
+    # eigensolve of the generator (4% of a stiff heat BUG2 step, hov13sum2); `eigen!` on the
+    # private copy, as `eigen` would copy it once more
+    spectrum = ishermitian(operator) ? eigen!(Hermitian(Matrix{ComplexF64}(operator))) : nothing
     sigma =
         unitary ? 0.0 :
         spectrum === nothing ? maximum(real, eigvals(generator)) :

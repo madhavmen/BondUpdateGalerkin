@@ -49,7 +49,7 @@ function _qr_orthonormal_frame(frame, side::Symbol)
         frame,
         side === :left ? 3 : 1,
         _TAG_POL_A;
-        ranks = factorizations -> [size(factorization.R, 1) for factorization in factorizations],
+        ranks = factorizations -> [_r_rows(factorization) for factorization in factorizations],
         pivoted = false,
         carry = false,
         keep_leg = true,

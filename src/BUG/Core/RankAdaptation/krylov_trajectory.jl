@@ -124,10 +124,11 @@ function _trajectory_coefficients_rrqr!(
     allowance::Float64,
 )
     factor = qr!(snapshots, ColumnNorm())
-    row_norms = vec(sqrt.(sum(abs2, factor.R; dims = 2)))
+    # `R` read from the packed factors: `factor.R` copies the k x 8194 triangle per access
+    row_norms = sqrt.(_r_row_weights(factor))
     kept = something(findfirst(row_norm -> amp * row_norm <= allowance, row_norms), 0) - 1
     kept < 0 && (kept = length(row_norms))
     kept == 0 && return zeros(ComplexF64, size(snapshots, 1), 0)
-    triangle = qr(Matrix(factor.R[1:kept, :]')).R
+    triangle = qr!(_r_leading_rows_adjoint(factor, kept)).R
     return amp .* (Matrix(factor.Q)[:, 1:kept] * triangle')
 end

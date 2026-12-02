@@ -149,7 +149,7 @@ function _qr_columns(
         rank_kept == 0 && continue
         kept_columns = Matrix(sector.factorization.Q)[:, 1:rank_kept]
         if !sector.pivoted
-            pivots = diag(sector.factorization.R)[1:rank_kept]
+            pivots = _r_diagonal(sector.factorization)[1:rank_kept]
             phases = [iszero(pivot) ? zero(pivot) : pivot / abs(pivot) for pivot in pivots]
             kept_columns = kept_columns .* transpose(phases)
         end
@@ -213,7 +213,7 @@ arrow convention.
 _thin_qr(sketch, fl::Int, ref::TLIndex, tag::AbstractString, thr::Float64) =
     _pivoted_qr_basis(sketch, fl, ref, tag) do factorizations
         [
-            count(pivot -> abs(pivot) > thr, diag(factorization.R)) for
+            count(pivot -> abs(pivot) > thr, _r_diagonal(factorization)) for
             factorization in factorizations
         ]
     end
@@ -274,26 +274,69 @@ end
 # sector's column count `n_q`, and how many pivots clear `numerical_floor`.
 _rrqr_rank_inputs(factorizations, numerical_floor::Float64) = (
     _row_weights(factorizations),
-    [size(factorization.R, 2) for factorization in factorizations],
+    [_r_columns(factorization) for factorization in factorizations],
     _eligible_rows(factorizations, numerical_floor),
 )
 
 "Each sector's squared `R` row norms: row `i` is the weight direction `i` carries."
-_row_weights(factorizations) =
-    [vec(sum(abs2, factorization.R; dims = 2)) for factorization in factorizations]
+_row_weights(factorizations) = [_r_row_weights(factorization) for factorization in factorizations]
 
 "How many leading pivots of each sector exceed `numerical_floor` (a pivoted `R` descends)."
 _eligible_rows(factorizations, numerical_floor::Float64) = [
-    count(pivot -> abs(pivot) > numerical_floor, diag(factorization.R)) for
+    count(pivot -> abs(pivot) > numerical_floor, _r_diagonal(factorization)) for
     factorization in factorizations
 ]
 
 "The largest pivot over every sector: the pivoted QR's stand-in for `sigma_max`."
 _largest_pivot(factorizations) = maximum(
-    factorization -> maximum(abs, diag(factorization.R); init = 0.0),
+    factorization -> maximum(abs, _r_diagonal(factorization); init = 0.0),
     factorizations;
     init = 0.0,
 )
+
+# `R` read from a LAPACK QR's packed `factors` (its upper triangle): `factorization.R` builds a
+# fresh triangle on every access, and the rank rules read it three or four times per sector
+# (12% of a stiff heat BUG2 step's bytes, hov15alloc).
+
+"The row count `min(m, n)` of a LAPACK QR's `R`."
+_r_rows(factorization) = minimum(size(factorization.factors))
+
+"The column count `n` of a LAPACK QR's `R`."
+_r_columns(factorization) = size(factorization.factors, 2)
+
+"The diagonal of a LAPACK QR's `R` (the pivots)."
+_r_diagonal(factorization) = diag(factorization.factors)
+
+"""
+    _r_row_weights(factorization) -> Vector{Float64}
+
+The squared row norms of a LAPACK QR's `R`, equal to `vec(sum(abs2, factorization.R; dims = 2))`
+to the bit: each row summed column by column in order, the zeros left of the diagonal skipped
+(adding an exact zero changes nothing).
+"""
+function _r_row_weights(factorization)
+    factors = factorization.factors
+    weights = zeros(Float64, _r_rows(factorization))
+    for column in axes(factors, 2), row = 1:min(column, length(weights))
+        weights[row] += abs2(factors[row, column])
+    end
+    return weights
+end
+
+"""
+    _r_leading_rows_adjoint(factorization, rows) -> Matrix
+
+`Matrix(factorization.R[1:rows, :]')` of a LAPACK QR, built from its packed `factors` in one
+allocation.
+"""
+function _r_leading_rows_adjoint(factorization, rows::Int)
+    factors = factorization.factors
+    adjoint_rows = zeros(eltype(factors), size(factors, 2), rows)
+    for row = 1:rows, column = row:size(factors, 2)
+        adjoint_rows[column, row] = conj(factors[row, column])
+    end
+    return adjoint_rows
+end
 
 """
     _exact_tail_ranks(factorizations, scale, allowance, cap; floor = 0.0, keep_one = false)
