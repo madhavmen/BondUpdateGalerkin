@@ -128,9 +128,11 @@ const KRYLOV_WEIGHT = Symbol(env_string("HD_KRYLOV_WEIGHT", "unit"))
 const KRYLOV_CANDIDATES = Symbol(env_string("HD_KRYLOV_CANDIDATES", "chain"))
 # The same for the order-p closure frontiers' chains (`DDQRExpansion(krylov_frontier_candidates)`).
 const KRYLOV_FRONTIER_CANDIDATES = Symbol(env_string("HD_KRYLOV_FRONTIER_CANDIDATES", "chain"))
-# HD_LANCZOS_PERIODIC=0: the Lanczos chains drop the every-other-vector reorthogonalisation past
-# depth 20 and keep only the partial one (`DDQRExpansion(lanczos_periodic_reorth)`; 1 = the default).
-const LANCZOS_PERIODIC_REORTH = env_int("HD_LANCZOS_PERIODIC", 1) == 1
+# HD_LANCZOS_PERIODIC=1: the Lanczos chains also reorthogonalise every other vector past depth 20, on
+# top of the partial reorthogonalisation (`DDQRExpansion(lanczos_periodic_reorth)`); unset = the
+# engine default (off since USER 12-02).
+const LANCZOS_PERIODIC_REORTH =
+    env_int("HD_LANCZOS_PERIODIC", DDQRExpansion().lanczos_periodic_reorth ? 1 : 0) == 1
 # the selection's acceptance as a share of the bond's sample allowance (DDQRExpansion's defaults)
 const EXPANSION = DDQRExpansion(;
     mode = RSVD_MODE,
@@ -154,7 +156,8 @@ function krylov_label()
     EXPANSION.krylov_candidates === :chain || push!(parts, String(EXPANSION.krylov_candidates))
     EXPANSION.krylov_frontier_candidates === :chain ||
         push!(parts, "frontier-$(EXPANSION.krylov_frontier_candidates)")
-    EXPANSION.lanczos_periodic_reorth || push!(parts, "partial-reorth")
+    EXPANSION.lanczos_periodic_reorth == DDQRExpansion().lanczos_periodic_reorth ||
+        push!(parts, EXPANSION.lanczos_periodic_reorth ? "periodic-reorth" : "partial-reorth")
     return join(parts, "/")
 end
 # `cbe_bug_step!`'s `bond_ceiling_factor` ("" = the engine default 1.2): each bond's frame may grow to

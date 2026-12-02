@@ -24,10 +24,10 @@ weight over the step is within the bond's share of `tol_krylov` (`_krylov_stop`;
 Lanczos on a Hermitian step and Arnoldi otherwise (`resolve_krylov_recurrence`). Both build the
 same directions; Lanczos needs one inner product per step instead of CGS2 against the whole basis
 (XX domain wall, L = 64: ~0.74x the Krylov-stage time, same error and chi). One recurrence per file.
-Lanczos keeps its basis semi-orthogonal by Simon's partial reorthogonalisation and, by default,
-also reorthogonalises every other vector past depth 20 against the whole basis (the older
-safeguard, 13% of a stiff heat BUG2 step); `DDQRExpansion(lanczos_periodic_reorth = false)` keeps
-the partial reorthogonalisation only (`test_local_lanczos.jl`).
+Lanczos keeps its basis semi-orthogonal by Simon's partial reorthogonalisation. The older
+safeguard, reorthogonalising every other vector past depth 20 against the whole basis, is off by
+default (`DDQRExpansion(lanczos_periodic_reorth = true)` restores it): stiff heat BUG4 3-10% faster,
+errors within the rank-flip scatter, XX unchanged (`test_local_lanczos.jl`).
 
 The weight bounds the defect's propagation over the rest of the step by 1 (`krylov_weight =
 :unit`, exact for a unitary step, an upper bound for a dissipative one). `krylov_weight =

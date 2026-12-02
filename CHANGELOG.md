@@ -5,6 +5,38 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Changed (numerical: the default Lanczos reorthogonalisation)
+
+- `DDQRExpansion(lanczos_periodic_reorth = false)` is the default (USER 12-02): a Lanczos chain keeps
+  its basis semi-orthogonal by Simon's partial reorthogonalisation only, without the older
+  reorthogonalisation of every other vector past depth 20 against the whole basis (`true` restores
+  it; Arnoldi is unaffected). Simon's estimate never saw that pass, so the partial
+  reorthogonalisation fires at the same points. Measured on the stiff 2D heat step (L = 16, nu
+  1e-2 / 1e-3, h 0.1-0.5, orders 2 and 4, same AMD node, two runs): BUG4 3-10% faster, BUG2 neutral
+  to 3%, errors within the rank-flip scatter (-12% to +22%), chi unchanged; XX domain wall (L = 20,
+  orders 2 and 4, dt 0.1 and 0.5) identical in error, chi and one-site applications (its chains
+  stay below depth 20). Heat driver `HD_LANCZOS_PERIODIC`, XX driver `HO_LANCZOS_PERIODIC`. Test:
+  `test_local_lanczos.jl` (at depth 30, stiff heat and a unitary step: the first 20 vectors are the
+  periodic chain's bit for bit, the basis stays semi-orthogonal, the answer matches the dense
+  exponential to 1e-8).
+
+### Performance (no numerical change, or rounding only)
+
+- Krylov enrichment of a stiff heat step (L = 16, nu 1e-2, h 0.25, same node; against d6d8cf5):
+  BUG2 26 -> 12 s, BUG4 80 -> 44 s. The stopping weight's residual integral samples
+  `exp(s tau H_k) e_1` in `H_k`'s eigenbasis, O(k) per node (was a matrix product per node), the
+  shift taken from the same spectrum; a Lanczos `H_k` takes the tridiagonal eigensolve
+  (`_hermitian_spectrum`). Telum sums concrete TLArrays without w-matrices block by block
+  (`_sum_blocks`). Fewer allocations: a contraction's streamed operand reuses a task-local scratch
+  vector; `_unprime` relabels around the tensor's own blocks (Telum `_relabel(deep = false)`); the
+  trajectory RRQR factorises its snapshot matrix in place; the rank rules read `R` from the QR's
+  packed factors (`factorization.R` copied the triangle per access); allocated bytes per stiff BUG2
+  run 7.7 -> 3.7 GB. Each step's errors equal its predecessor's to every digit, except the
+  eigenbasis weight and the block sum (rounding: rank flips of one direction, chi unchanged).
+- Test opt-out: the MPDO tests (`test_krylov_cbe`, `test_liouville` OS-U3) name the sequential
+  Krylov stage (`krylov_rank_tol = 0`, `mode = :rank_tail`), the method they grade; under the
+  ranked default the MPDO trace and Hermiticity drift (trace 0.951, min eigenvalue -0.017).
+
 ### Changed (numerical: the default basis selection)
 
 - `DDQRExpansion()` is `mode = :rank_adaptive` (was `:rank_tail`): the randomised SVD of the

@@ -15,10 +15,10 @@ recurrence. Each direction gets the same residual-integral weight and the same f
 non-Hermitian generator) throws. At any depth, Simon's estimate of the loss of orthogonality to
 converged Ritz directions ([`_lanczos_omega`](@ref)) triggers a full CGS2 pass of the new vector
 and of the next one once it passes `sqrt(eps)` (partial reorthogonalisation). `periodic_reorth =
-true` (`DDQRExpansion(lanczos_periodic_reorth)`, the default) also reorthogonalises every other
-column past depth 20 against the whole basis, the safeguard that predates the estimate; the
-estimate does not see that pass, so partial reorthogonalisation fires at the same points either
-way.
+true` (this function's default) also reorthogonalises every other column past depth 20 against the
+whole basis, the safeguard that predates the estimate; the estimate does not see that pass, so
+partial reorthogonalisation fires at the same points either way. A step passes
+`DDQRExpansion(lanczos_periodic_reorth)`, false by default.
 `weight_rule = :propagated` scores a direction of a non-unitary step one step later, once its
 diagonal completes `H_{k+1}` ([`_defers_weight`](@ref), [`_kry_weight`](@ref)).
 """
@@ -86,8 +86,8 @@ function _lanczos_chain(
         # Very long Hermitian recurrences lose orthogonality to converged Ritz directions ("ghost"
         # Lanczos vectors). Correcting every other column past depth 20 avoids that without CGS2's
         # O(m^2) cost at small depths; a numerical safeguard, not a change of the tolerance. The
-        # partial reorthogonalisation below guards the same loss on its own; this pass was 13% of
-        # a stiff heat BUG2 step (hov15alloc profile), hence `periodic_reorth`.
+        # partial reorthogonalisation below guards the same loss on its own; dropping this pass
+        # (`periodic_reorth = false`, the step's default) made stiff heat BUG4 3-10% faster.
         if periodic_reorth && lanczos_step >= 20 && iseven(lanczos_step)
             # one classical Gram-Schmidt pass, subtracted in one sum (`_minus_combination`)
             coefficients = [_kinner(basis_vector, image) for basis_vector in vs]

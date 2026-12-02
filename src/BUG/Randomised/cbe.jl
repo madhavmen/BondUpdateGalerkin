@@ -320,9 +320,11 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     krylov_frontier_candidates::Symbol = :chain
     # true: a Lanczos chain also reorthogonalises every other vector past depth 20 against its whole
     # basis (`_lanczos_chain(periodic_reorth)`), on top of the partial reorthogonalisation Simon's
-    # estimate triggers. false drops that pass (13% of a stiff heat BUG2 step); the estimate never
-    # saw it, so the partial reorthogonalisation fires as before. Arnoldi is unaffected.
-    lanczos_periodic_reorth::Bool = true
+    # estimate triggers. false (default, USER 12-02) drops that pass; the estimate never saw it, so
+    # the partial reorthogonalisation fires as before. Measured (hov16pr, hov17tri): stiff heat BUG4
+    # 3-10% faster, BUG2 neutral, errors within the rank-flip scatter (-12..+22%), chi unchanged;
+    # XX domain wall unchanged (its chains stay below depth 20). Arnoldi is unaffected.
+    lanczos_periodic_reorth::Bool = false
     # true: the half-sweeps also run this CBE on every local Krylov direction whose weight exceeds
     # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
     # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
