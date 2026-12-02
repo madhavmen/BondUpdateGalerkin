@@ -80,6 +80,60 @@ for n in (8, 16)
     # measured 3.4e-11 (n 8) / 5.5e-11 (n 16); without the estimate the overlaps reach O(1)
     @test norm(basis' * basis - I) <= 1e-8
 end
+# `periodic_reorth = false` (`DDQRExpansion(lanczos_periodic_reorth = false)`): past depth 20 only
+# the partial reorthogonalisation guards the basis. The first 20 vectors are the periodic chain's,
+# bit for bit (the pass first acts on vector 21), so the knob reaches the chain exactly there; the
+# basis stays semi-orthogonal, and the chain's local answer `V_k exp(tau H_k) e_1` matches the
+# dense exponential as the periodic chain's does. Depth fixed at 30, past the pass's threshold,
+# with `||tau H||` (8 and ~10) small enough for 30 vectors to resolve the exponential. A stiff heat
+# operator (a 1D Laplacian, real tau, the stiff decay of the heat runs) and a unitary step on a
+# random Hermitian matrix.
+let grid = 64,
+    depth = 30,
+    laplacian = Matrix(SymTridiagonal(fill(-2.0, grid), ones(grid - 1))) * grid^2,
+    random_matrix = randn(MersenneTwister(11), ComplexF64, 48, 48)
+
+    profile = sin.(pi .* (1:grid) ./ (grid + 1)) .+ 0.1 .* cos.(7 .* (1:grid))
+    cases = (
+        ("stiff heat", laplacian, normalize(ComplexF64.(profile)), ComplexF64(5e-4)),
+        (
+            "unitary",
+            Matrix(Hermitian((random_matrix + random_matrix') / 2)),
+            normalize(randn(MersenneTwister(12), ComplexF64, 48)),
+            ComplexF64(-1im),
+        ),
+    )
+    for (label, generator, seed, tau) in cases
+        chains = map((true, false)) do periodic
+            _lanczos_chain(
+                seed,
+                vector -> generator * vector,
+                tau,
+                1e-10,
+                (_, _, _) -> true;
+                maxdepth = size(generator, 1),
+                fixed_depth = depth,
+                periodic_reorth = periodic,
+            )
+        end
+        periodic, partial = chains
+        reference = exp(tau * generator) * seed
+        answer_error(chain) =
+            norm(
+                hcat(chain.basis[1:chain.n_h1]...) * (exp(tau * chain.hessenberg)[:, 1]) -
+                reference,
+            ) / norm(reference)
+        error_periodic, error_partial = answer_error(periodic), answer_error(partial)
+        @info "Lanczos without the periodic pass" label error_periodic error_partial
+        @test periodic.n_h1 == partial.n_h1 == depth   # the periodic pass ran (depth > 20)
+        @test all(periodic.basis[1:20] .== partial.basis[1:20])
+        @test periodic.basis[21] != partial.basis[21]  # and the knob dropped it
+        basis = hcat(partial.basis...)
+        @test norm(basis' * basis - I) <= 1e-6         # semi-orthogonal: entries ~ sqrt(eps)
+        @test error_periodic <= 1e-8
+        @test error_partial <= 1e-8
+    end
+end
 # Arnoldi whose space grows while it runs (`rebase`, the in-chain CBE fed forward).
 let small_dim = 12,
     full_dim = 20,

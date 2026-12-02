@@ -4,6 +4,7 @@
 #   - `resolve_krylov_recurrence`: `:auto` is Lanczos on a Hermitian step and Arnoldi otherwise, an
 #     explicit recurrence is kept, an unknown one refused; an unresolved `:auto` runs Arnoldi; the
 #     stopping weight defaults to `:unit`, and `:propagated` is refused with the fed-forward CBE;
+#     the periodic Lanczos reorthogonalisation defaults on, and its knob reaches the controls;
 #   - `_krylov_stop`, the stopping rule both recurrences share (adaptive and fixed depth);
 #   - the defaults reach the step: a default step is bitwise the explicit-Lanczos step, with
 #     `hermitian = false` bitwise the explicit-Arnoldi step, `krylov_weight = :propagated` bitwise
@@ -30,6 +31,13 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         @test krylov_controls(default_policy).recurrence === :arnoldi   # unresolved: any generator
         @test default_policy.krylov_weight === :unit          # the bound, not the estimate
         @test krylov_controls(default_policy).weight_rule === :unit
+        # the periodic Lanczos reorthogonalisation stays on by default; the knob reaches the chain's
+        # controls and survives the recurrence's resolution
+        @test default_policy.lanczos_periodic_reorth
+        @test krylov_controls(default_policy).periodic_reorth
+        partial_only = DDQRExpansion(lanczos_periodic_reorth = false)
+        @test !krylov_controls(partial_only).periodic_reorth
+        @test !resolve_krylov_recurrence(partial_only, true).lanczos_periodic_reorth
     end
 
     @testset "resolve_krylov_recurrence" begin

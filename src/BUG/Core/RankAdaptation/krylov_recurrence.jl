@@ -91,6 +91,7 @@ function _krylov_basis(
     fixed_depth::Int = 0,
     rebase = nothing,
     weight_rule::Symbol = :unit,
+    periodic_reorth::Bool = true,
 )
     recurrence in KRYLOV_RECURRENCES ||
         throw(ArgumentError("unknown local Krylov recurrence: $recurrence"))
@@ -121,8 +122,20 @@ function _krylov_basis(
         rebase = rebase,
         weight_rule = weight_rule,
     )
-    chain = recurrence === :lanczos ? _lanczos_chain : _arnoldi_chain
-    return chain(
+    recurrence === :lanczos && return _lanczos_chain(
+        unit_seed,
+        applyH,
+        teff,
+        allowance,
+        score;
+        maxdepth = maxdepth,
+        amp = amp,
+        state_seed = state_seed,
+        fixed_depth = fixed_depth,
+        weight_rule = weight_rule,
+        periodic_reorth = periodic_reorth,
+    )
+    return _arnoldi_chain(
         unit_seed,
         applyH,
         teff,

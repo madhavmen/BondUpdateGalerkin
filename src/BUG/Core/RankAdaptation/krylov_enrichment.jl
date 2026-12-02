@@ -427,6 +427,7 @@ function _krylov_enrich(
     weight_rule::Symbol = :unit,
     candidate_rule::Symbol = :chain,
     frontier_candidate_rule::Symbol = :chain,
+    periodic_reorth::Bool = true,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
     for rule in (candidate_rule, frontier_candidate_rule)
@@ -496,6 +497,7 @@ function _krylov_enrich(
         fixed_depth = fixed_depth,
         rebase = rebase,
         weight_rule = weight_rule,
+        periodic_reorth = periodic_reorth,
     )
     capped = kb.capped
     # the trajectory's directions lie in the chain's span, not outside the frame: projected below

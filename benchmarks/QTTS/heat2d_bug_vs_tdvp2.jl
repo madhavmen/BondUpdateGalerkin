@@ -128,6 +128,9 @@ const KRYLOV_WEIGHT = Symbol(env_string("HD_KRYLOV_WEIGHT", "unit"))
 const KRYLOV_CANDIDATES = Symbol(env_string("HD_KRYLOV_CANDIDATES", "chain"))
 # The same for the order-p closure frontiers' chains (`DDQRExpansion(krylov_frontier_candidates)`).
 const KRYLOV_FRONTIER_CANDIDATES = Symbol(env_string("HD_KRYLOV_FRONTIER_CANDIDATES", "chain"))
+# HD_LANCZOS_PERIODIC=0: the Lanczos chains drop the every-other-vector reorthogonalisation past
+# depth 20 and keep only the partial one (`DDQRExpansion(lanczos_periodic_reorth)`; 1 = the default).
+const LANCZOS_PERIODIC_REORTH = env_int("HD_LANCZOS_PERIODIC", 1) == 1
 # the selection's acceptance as a share of the bond's sample allowance (DDQRExpansion's defaults)
 const EXPANSION = DDQRExpansion(;
     mode = RSVD_MODE,
@@ -135,6 +138,7 @@ const EXPANSION = DDQRExpansion(;
     krylov_weight = KRYLOV_WEIGHT,
     krylov_candidates = KRYLOV_CANDIDATES,
     krylov_frontier_candidates = KRYLOV_FRONTIER_CANDIDATES,
+    lanczos_periodic_reorth = LANCZOS_PERIODIC_REORTH,
     acceptance_factor = env_float("HD_ACCEPT", 1.0),
     holdout_width = env_int("HD_HOLDOUT", 4),
     tail_factor = env_float("HD_TAIL", 0.10),
@@ -150,6 +154,7 @@ function krylov_label()
     EXPANSION.krylov_candidates === :chain || push!(parts, String(EXPANSION.krylov_candidates))
     EXPANSION.krylov_frontier_candidates === :chain ||
         push!(parts, "frontier-$(EXPANSION.krylov_frontier_candidates)")
+    EXPANSION.lanczos_periodic_reorth || push!(parts, "partial-reorth")
     return join(parts, "/")
 end
 # `cbe_bug_step!`'s `bond_ceiling_factor` ("" = the engine default 1.2): each bond's frame may grow to
@@ -429,7 +434,9 @@ println(
     ", TDVP2 steps $TDVP_STEPS (tol_krylov $TDVP_KRYLOV_TOL, tol_trunc $TDVP_TOL_TRUNC)" : "",
     ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE (weight ",
     "$(EXPANSION.krylov_weight), candidates $(EXPANSION.krylov_candidates), frontier candidates ",
-    "$(EXPANSION.krylov_frontier_candidates)) ranked at ",
+    "$(EXPANSION.krylov_frontier_candidates)",
+    EXPANSION.lanczos_periodic_reorth ? "" : ", partial reorthogonalisation only",
+    ") ranked at ",
     "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
     "$(EXPANSION.acceptance_factor), holdout $(EXPANSION.holdout_width), tail ",
     "$(EXPANSION.tail_factor), cap selection $(EXPANSION.cap_selection), ceiling factor ",

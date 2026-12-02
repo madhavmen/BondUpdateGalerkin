@@ -12,10 +12,13 @@ Three-term Hermitian Lanczos from the unit seed `unit_seed`, for the one-site ef
 DD/frame projector is applied in `score`, not in `applyH`, so it does not break the Hermitian
 recurrence. Each direction gets the same residual-integral weight and the same frame scoring as
 [`_arnoldi_chain`](@ref); the stop is `_krylov_stop`'s. A complex diagonal element (a
-non-Hermitian generator) throws. Past depth 20 every other column is reorthogonalised against
-the whole basis, against the loss of orthogonality to converged Ritz directions; at any depth,
-Simon's estimate of that loss ([`_lanczos_omega`](@ref)) triggers a full CGS2 pass of the new
-vector and of the next one once it passes `sqrt(eps)` (partial reorthogonalisation).
+non-Hermitian generator) throws. At any depth, Simon's estimate of the loss of orthogonality to
+converged Ritz directions ([`_lanczos_omega`](@ref)) triggers a full CGS2 pass of the new vector
+and of the next one once it passes `sqrt(eps)` (partial reorthogonalisation). `periodic_reorth =
+true` (`DDQRExpansion(lanczos_periodic_reorth)`, the default) also reorthogonalises every other
+column past depth 20 against the whole basis, the safeguard that predates the estimate; the
+estimate does not see that pass, so partial reorthogonalisation fires at the same points either
+way.
 `weight_rule = :propagated` scores a direction of a non-unitary step one step later, once its
 diagonal completes `H_{k+1}` ([`_defers_weight`](@ref), [`_kry_weight`](@ref)).
 """
@@ -30,6 +33,7 @@ function _lanczos_chain(
     state_seed::Bool = true,
     fixed_depth::Int = 0,
     weight_rule::Symbol = :unit,
+    periodic_reorth::Bool = true,
 )
     vs, weights = Any[unit_seed], Float64[amp]
     pending = false                              # the newest direction awaits its weight
@@ -81,8 +85,10 @@ function _lanczos_chain(
             ) : _kconc(_minus_combination(image, (vs[lanczos_step],), (real(alpha),)))
         # Very long Hermitian recurrences lose orthogonality to converged Ritz directions ("ghost"
         # Lanczos vectors). Correcting every other column past depth 20 avoids that without CGS2's
-        # O(m^2) cost at small depths; a numerical safeguard, not a change of the tolerance.
-        if lanczos_step >= 20 && iseven(lanczos_step)
+        # O(m^2) cost at small depths; a numerical safeguard, not a change of the tolerance. The
+        # partial reorthogonalisation below guards the same loss on its own; this pass was 13% of
+        # a stiff heat BUG2 step (hov15alloc profile), hence `periodic_reorth`.
+        if periodic_reorth && lanczos_step >= 20 && iseven(lanczos_step)
             # one classical Gram-Schmidt pass, subtracted in one sum (`_minus_combination`)
             coefficients = [_kinner(basis_vector, image) for basis_vector in vs]
             image = _kconc(_minus_combination(image, vs, coefficients))

@@ -23,6 +23,7 @@ krylov_controls(::BasisExpansion) = (
     weight_rule = :unit,
     candidate_rule = :chain,
     frontier_candidate_rule = :chain,
+    periodic_reorth = true,
 )
 
 """

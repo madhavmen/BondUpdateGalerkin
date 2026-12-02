@@ -318,6 +318,11 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     # principal directions of the frontier's local evolution over the step, in the absolute
     # normalisation of the frontier weights. Experimental, default off.
     krylov_frontier_candidates::Symbol = :chain
+    # true: a Lanczos chain also reorthogonalises every other vector past depth 20 against its whole
+    # basis (`_lanczos_chain(periodic_reorth)`), on top of the partial reorthogonalisation Simon's
+    # estimate triggers. false drops that pass (13% of a stiff heat BUG2 step); the estimate never
+    # saw it, so the partial reorthogonalisation fires as before. Arnoldi is unaffected.
+    lanczos_periodic_reorth::Bool = true
     # true: the half-sweeps also run this CBE on every local Krylov direction whose weight exceeds
     # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
     # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
@@ -351,6 +356,7 @@ krylov_controls(policy::DDQRExpansion) = (
     weight_rule = policy.krylov_weight,
     candidate_rule = policy.krylov_candidates,
     frontier_candidate_rule = policy.krylov_frontier_candidates,
+    periodic_reorth = policy.lanczos_periodic_reorth,
 )
 
 expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
