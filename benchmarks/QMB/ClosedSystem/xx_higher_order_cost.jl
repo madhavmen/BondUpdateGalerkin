@@ -24,7 +24,7 @@
 # Environment: HO_L=20 HO_T=10 HO_ORDERS="1,2,3,4" HO_DTS="0.1" HO_TOL=1e-4 HO_TRUNC=1e-5
 #              HO_MAXDIM=256 HO_SAMPLE_EVERY=5 HO_TDVP2=0|1 HO_PROFILE=0|1
 #              HO_RSVD=rank_adaptive HO_KRYLOV_RANK_RATIO=1 (0 = sequential Krylov selection)
-#              knobs (unset = default): HO_FRONTIER_TOL HO_CEILING_FACTOR
+#              knobs (unset = default): HO_FRONTIER_TOL HO_CEILING_FACTOR HO_LANCZOS_PERIODIC
 #              TDVP2 (its own settings, USER 11-16: the two do not share a truncation): HO_TDVP_DTS
 #              (= HO_DTS), HO_TDVP_TRUNC (= HO_TRUNC, the per-cut weight_tol), HO_TDVP_CONV_TOL
 #              (1e-10 = the BUG root tolerance: Lanczos stops when converged; 0 runs all 30 vectors)
@@ -63,7 +63,11 @@ const WARMUP_STEPS = 2
 # HO_KRYLOV_RANK_RATIO * tol_basis`. `HO_RSVD=rank_tail HO_KRYLOV_RANK_RATIO=0` is the engine default.
 const RSVD_MODE = Symbol(get(ENV, "HO_RSVD", "rank_adaptive"))
 const KRYLOV_RANK_RATIO = parse(Float64, get(ENV, "HO_KRYLOV_RANK_RATIO", "1"))
-const EXPANSION = DDQRExpansion(mode = RSVD_MODE)
+# HO_LANCZOS_PERIODIC=0|1 (unset = the engine default): `DDQRExpansion(lanczos_periodic_reorth)`,
+# whether the Lanczos chains also reorthogonalise every other vector past depth 20
+const LANCZOS_PERIODIC = haskey(ENV, "HO_LANCZOS_PERIODIC") ?
+    (lanczos_periodic_reorth = ENV["HO_LANCZOS_PERIODIC"] == "1",) : NamedTuple()
+const EXPANSION = DDQRExpansion(; mode = RSVD_MODE, LANCZOS_PERIODIC...)
 
 # Knobs under test: an unset variable passes nothing, so the engine default applies.
 function knob_keywords()
@@ -79,6 +83,7 @@ const KNOB_LABEL = join(
     [
         "rsvd=$RSVD_MODE",
         "krylov_rank_ratio=$KRYLOV_RANK_RATIO",
+        ("$key=$value" for (key, value) in pairs(LANCZOS_PERIODIC))...,
         ("$key=$value" for (key, value) in pairs(KNOBS))...,
     ],
     ";",
