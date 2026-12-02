@@ -148,7 +148,8 @@ private copy.
 """
 function _hermitian_spectrum(operator::AbstractMatrix)
     ishermitian(operator) || return nothing
-    if isreal(operator) && isbanded(operator, -1, 1)
+    # `isbanded` is not exported by LinearAlgebra
+    if isreal(operator) && LinearAlgebra.isbanded(operator, -1, 1)
         return eigen(SymTridiagonal(real(diag(operator)), real(diag(operator, 1))))
     end
     return eigen!(Hermitian(Matrix{ComplexF64}(operator)))
