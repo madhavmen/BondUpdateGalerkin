@@ -93,7 +93,7 @@ end
 
 `|[exp(j spacing shifted) e_1]_entry|` for `j = 0..intervals`, and `||exp(intervals spacing shifted)
 e_1||`, where `shifted = tau operator - sigma I`. A Hermitian `operator` (every Lanczos chain; its
-`spectrum = eigen(Hermitian(operator))`, else `nothing`) is
+`spectrum = _hermitian_spectrum(operator)`, else `nothing`) is
 evaluated in its eigenbasis, `exp(s shifted) e_1 = Q exp(s (tau Lambda - sigma)) Q' e_1`: O(k) per
 node and no matrix exponential, where repeated products with `exp(spacing shifted)` cost O(k^2)
 per node and allocated a column each (22% of a stiff heat step, hov11rrqr profile: up to 8193
@@ -113,7 +113,8 @@ function _entry_magnitudes(
     if spectrum !== nothing
         # the modes exp(s (tau lambda_j - sigma)) (Q' e_1)_j; Re(tau lambda_j - sigma) <= 0
         growth = exp.(spacing .* (tau .* spectrum.values .- sigma))
-        modes = conj.(spectrum.vectors[1, :])
+        # complex even for a real (tridiagonal) eigenbasis: `growth` is complex
+        modes = Vector{ComplexF64}(conj.(spectrum.vectors[1, :]))
         readout = spectrum.vectors[entry, :]
         for node = 0:intervals
             node > 0 && (modes .*= growth)
@@ -133,6 +134,24 @@ function _entry_magnitudes(
         magnitudes[node+1] = abs(column[entry])
     end
     return magnitudes, norm(column)
+end
+
+"""
+    _hermitian_spectrum(operator) -> Eigen or nothing
+
+The eigenpairs of a Hermitian projected operator, `nothing` for any other. A Lanczos `H_k` is real
+symmetric tridiagonal: its eigenpairs come from the tridiagonal (LAPACK `stegr`, real arithmetic,
+O(k^2)), where the dense complex Hermitian solve (`syevr`, O(k^3), redone at every chain step) was
+5.6% of a stiff heat BUG2 step (hov16pr profile). The two agree to rounding. Any other Hermitian
+operator (Arnoldi's projection of a Hermitian generator) keeps the dense solve, in place on its
+private copy.
+"""
+function _hermitian_spectrum(operator::AbstractMatrix)
+    ishermitian(operator) || return nothing
+    if isreal(operator) && isbanded(operator, -1, 1)
+        return eigen(SymTridiagonal(real(diag(operator)), real(diag(operator, 1))))
+    end
+    return eigen!(Hermitian(Matrix{ComplexF64}(operator)))
 end
 
 "Whether `generator` (`tau` times a projected operator) is skew-Hermitian: a unitary propagator."
@@ -192,9 +211,8 @@ function _residual_integral(
     generator = tau .* operator
     unitary = _is_skew(generator)
     # a Hermitian operator's eigenpairs serve both the shift and the sampling: no general
-    # eigensolve of the generator (4% of a stiff heat BUG2 step, hov13sum2); `eigen!` on the
-    # private copy, as `eigen` would copy it once more
-    spectrum = ishermitian(operator) ? eigen!(Hermitian(Matrix{ComplexF64}(operator))) : nothing
+    # eigensolve of the generator (4% of a stiff heat BUG2 step, hov13sum2)
+    spectrum = _hermitian_spectrum(operator)
     sigma =
         unitary ? 0.0 :
         spectrum === nothing ? maximum(real, eigvals(generator)) :

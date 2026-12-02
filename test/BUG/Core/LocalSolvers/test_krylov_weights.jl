@@ -5,6 +5,8 @@
 #   - the root's tail is guarded over the step (`_tail_sup`): the endpoint entry vanishes on a
 #     gapped 3-site chain, the guarded tail does not; imaginary time keeps the endpoint value;
 #   - `_tridiag_eigen` is exact on finite input and names non-finite input;
+#   - the residual integral's eigenbasis: the tridiagonal solve of a real Lanczos H_k gives the
+#     dense complex solve's weight (on a unitarily rotated copy) to rounding;
 #   - the propagated weight (`krylov_weight = :propagated`, default off) is the unit weight exactly
 #     on a unitary step, and on a stiff heat Laplacian an OPTIMISTIC estimate: below the true error
 #     at every depth, so its chain stops early and misses the allowance, while the unit weight
@@ -20,7 +22,8 @@ import BondUpdateGalerkin.BUG:
     _tail,
     _tail_sup,
     _tridiag_eigen,
-    _coeffs_from_eigen
+    _coeffs_from_eigen,
+    _hermitian_spectrum
 
 # Plain Arnoldi with two Gram-Schmidt passes, `H basis[:, 1:k] = basis[:, 1:k+1] hessenberg[1:k+1,
 # 1:k]`: the test's own decomposition, so the weights are graded against a recurrence they do not
@@ -134,6 +137,46 @@ end
             end
         end
         @test compared == 3 * 10 * 2
+    end
+
+    # A Lanczos H_k is real symmetric tridiagonal: its spectrum comes from the tridiagonal solve
+    # (`_hermitian_spectrum`). The unitary diagonal similarity D T D' (phases on the basis vectors)
+    # is complex Hermitian with the same spectrum and the same entry magnitudes |[exp(s M) e_1]_k|,
+    # so it takes the dense solve and must give the same weight to rounding.
+    @testset "the tridiagonal eigensolve of a Lanczos H_k equals the dense one" begin
+        cases = (
+            (heat_laplacian(63, 1.0), ComplexF64(0.5)),
+            (heat_laplacian(31, 1.0), ComplexF64(0.01)),
+            (heat_laplacian(31, 1.0), ComplexF64(-0.002im)),
+        )
+        for (generator, tau) in cases
+            _, hessenberg = arnoldi_decomposition(generator, heat_seed(size(generator, 1)), 12)
+            diagonal = real(diag(hessenberg))
+            off_diagonal = real(diag(hessenberg, -1))
+            for step = 2:11, state_seed in (true, false)
+                tridiagonal = zeros(ComplexF64, step + 1, step + 1)
+                phases = cis.(0.7 .* (1:(step+1)))
+                rotated = zeros(ComplexF64, step + 1, step + 1)
+                for row = 1:step
+                    tridiagonal[row, row] = rotated[row, row] = diagonal[row]
+                    row < step || continue
+                    tridiagonal[row, row+1] = tridiagonal[row+1, row] = off_diagonal[row]
+                    rotated[row, row+1] = phases[row] * off_diagonal[row] * conj(phases[row+1])
+                    rotated[row+1, row] = conj(rotated[row, row+1])
+                end
+                tridiagonal[step+1, step] = off_diagonal[step]
+                rotated[step+1, step] = phases[step+1] * off_diagonal[step] * conj(phases[step])
+                # the real tridiagonal takes the real solve, its rotation the dense complex one
+                @test eltype(_hermitian_spectrum(tridiagonal[1:step, 1:step]).vectors) == Float64
+                @test eltype(_hermitian_spectrum(rotated[1:step, 1:step]).vectors) == ComplexF64
+                tridiagonal_weight = _kry_weight(tridiagonal, step, tau; state_seed = state_seed)
+                dense_weight = _kry_weight(rotated, step, tau; state_seed = state_seed)
+                # the tolerance of the eigenbasis-versus-products comparison above
+                floor = 1e-11 * abs(tau) * off_diagonal[step]
+                @test tridiagonal_weight ≈ dense_weight rtol = 1e-8 atol = floor
+            end
+        end
+        @test _hermitian_spectrum(ComplexF64[1 2; 3 4]) === nothing   # not Hermitian
     end
 
     @testset "the root's tail is guarded over the step" begin
