@@ -37,6 +37,24 @@ minor version may change the public API.
   Krylov stage (`krylov_rank_tol = 0`, `mode = :rank_tail`), the method they grade; under the
   ranked default the MPDO trace and Hermiticity drift (trace 0.951, min eigenvalue -0.017).
 
+### Benchmark (no code change: BUG against TDVP2 at the same integration order)
+
+- USER 12-02: BUG4 needs fewer steps than the second-order TDVP2 because its order is higher, so
+  a BUG4-against-TDVP2 ratio is not like for like; the comparison is BUG2 against TDVP2, at the
+  same step h (same number of steps). Stiff 2D heat, L = 16, T = 2, the defaults of this release,
+  one AMD node, -t 1, two interleaved runs (errors identical, wall within 17%, 28% for a 5 s run);
+  BUG2 `tol_basis` 1e-7, `tol_trunc` 1e-9; TDVP2 local Krylov 1e-10, per-cut `tol_trunc` 1e-10 or
+  1e-11 (the better of the two quoted). nu 1e-2, h 0.25 -> 0.00625 (8-320 steps): BUG2 1.7e-9 ->
+  2.9e-12, about second order below h 0.1; TDVP2 blows up at h >= 0.1 (its backward half-step,
+  bound e^71 at h 0.25), then 1.7e-4 -> 7.5e-9, 1900x or more above BUG2 at every h; TDVP2 is
+  2.6-10x slower at h 0.025-0.1 and 0.59-0.89x BUG2's wall at h <= 0.0125. nu 1e-3, h 0.5 -> 0.0125:
+  BUG2 1.1e-9 -> 2.6e-11 (truncation-limited for h >= 0.1: the error grows with the step count
+  there), TDVP2 4.6e-5 -> 3.7e-9, 6-4e4x above BUG2; TDVP2's wall 1.3-1.6x at h >= 0.25 and
+  0.47-0.85x at h <= 0.1. No TDVP2 run reaches any BUG2 error; TDVP2's best error is beaten by
+  BUG2's cheapest run at about 1/5 of the wall (nu 1e-2: 1.7e-9 in 12 s against 7.5e-9 in 67 s;
+  nu 1e-3: 1.1e-9 in 5 s against 3.7e-9 in 23 s). Per step at small h, TDVP2 is the cheaper one.
+  Job hov18fair 18398798 (also: full suite 7397/7397 under the new Lanczos default).
+
 ### Changed (numerical: the default basis selection)
 
 - `DDQRExpansion()` is `mode = :rank_adaptive` (was `:rank_tail`): the randomised SVD of the
@@ -108,7 +126,8 @@ minor version may change the public API.
   higher for BUG2 at h 0.25 / 0.1 and BUG4 at h 0.1, +34-38% at nu 1e-3 -- so not a default. At
   matched accuracy against same-node TDVP2 it is the fastest BUG configuration: nu 1e-2
   1.55-6.2x (BUG4 h 0.5 2.5e-9 in 81 s against TDVP2 2.1e-9 in 125.5 s), nu 1e-3 1.3x (BUG4) and
-  2.8x (BUG2), where both other configurations lose for BUG4 (0.43-0.45x). At a tighter tolerance
+  2.8x (BUG2), where both other configurations lose for BUG4 (0.43-0.45x); the BUG4 ratios compare
+  different integration orders (see the same-order benchmark under Unreleased). At a tighter tolerance
   (same node; the reference runs reproduced their errors exactly, the wall 0-11% lower, one 24%)
   both trajectory knobs at `tol_basis` 3e-7 beat trajectory half-sweeps alone at 1e-6 in error and
   wall in all six cases (nu 1e-2 h 0.25 / 0.1, nu 1e-3 h 0.5; BUG2 0.65-0.73x, BUG4 0.38-0.69x the
