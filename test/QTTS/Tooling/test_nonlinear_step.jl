@@ -51,6 +51,61 @@ rates(step_sizes, errors) = [
         @test_throws ArgumentError qtt_step_tolerance(1e-6, 0.1, 2; h_ref = 0.0)
     end
 
+    @testset "exponential root: the <H> shift restored on the gauge centre" begin
+        # 2^4 x 2^4 periodic heat box (L = 8), nu 0.02, h 0.05: the frames' generator is shifted by
+        # <H> != 0, and the step multiplies exp(tau <H>) back into the state's centre tensor
+        grid = qtt_grid(4, 4; x = (-1.0, 1.0), y = (-1.0, 1.0))
+        diffusivity, step_size = 0.02, 0.05
+        field(x, y) = exp(-((x - 0.2)^2 + (y + 0.1)^2) / 0.05) + 0.2 * cos(2pi * x) * sin(pi * y)
+        initial = qtt_function(grid, field; tol = 1e-12)
+        flow = LinearFlow(
+            qtt_op(
+                grid,
+                [
+                    (diffusivity, qtt_d(grid, :x, 2; bc = :periodic), nothing),
+                    (diffusivity, nothing, qtt_d(grid, :y, 2; bc = :periodic)),
+                ],
+            ),
+            1.0,
+        )
+        points = 2^4
+        laplacian = zeros(points, points)
+        for index = 1:points
+            laplacian[index, index] = -2 / grid.dx^2
+            laplacian[index, mod1(index + 1, points)] += 1 / grid.dx^2
+            laplacian[index, mod1(index - 1, points)] += 1 / grid.dx^2
+        end
+        propagator = exp(step_size * diffusivity * Symmetric(laplacian))
+        exact = propagator * qtt_values(initial, grid) * transpose(propagator)
+        state = qtt_mps(initial)
+        report = qtt_bug_step!(
+            state,
+            flow,
+            0.0,
+            step_size;
+            order = 2,
+            root = :exp,
+            maxdim = 64,
+            tol_basis = 1e-8,
+            tol_trunc = 1e-10,
+        )
+        cores = qtt_cores(state)
+        @test norm(qtt_values(cores, grid) - exact) / norm(exact) < 1e-6
+        @test report.miss_input < 1e-8                 # the input lies in the frames' span
+        # mixed-canonical at the centre the truncation left, which carries the whole norm
+        centre = state.center
+        @test 1 <= centre <= length(cores)
+        for site = 1:(centre-1)
+            matrix = reshape(cores[site], :, size(cores[site], 3))
+            @test opnorm(matrix' * matrix - I) < 1e-12
+        end
+        for site = (centre+1):length(cores)
+            matrix = reshape(cores[site], size(cores[site], 1), :)
+            @test opnorm(matrix * matrix' - I) < 1e-12
+        end
+        @test norm(cores[centre]) ≈ tt_norm(cores) rtol = 1e-12
+    end
+
     @testset "one GP step: routing, stage paths, stage basis, ledger" begin
         g = qtt_grid(3, 3; x = (-5.0, 5.0), y = (-5.0, 5.0))
         m = gp_model(g; gnl = 1.0, gamma = 0.1, mu = 0.0, omega = 1.0, rho_tol = 1e-13)

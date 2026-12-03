@@ -172,14 +172,15 @@ frame_conj(::QTTFrames, C::AbstractVector) = tt_conj(C)
     frame_miss(fr, X) -> Float64
 
 `||X - W W' X Z' Z|| / ||X||`: what the root space cannot hold of the TT `X` (zero when `X` is in
-the frames' span). The difference's norm is read after a QR sweep (`tt_compress`), because the Gram
-`<D, D>` of a direct sum is a cancellation floored near 1e-8.
+the frames' span). The difference's norm is read after a QR sweep (`_tt_left_qr`), because the Gram
+`<D, D>` of a direct sum is a cancellation floored near 1e-8; the sweep alone gives the norm (a full
+`tt_compress`, with its SVD sweep, cost 4% of a small-h heat step).
 """
 function frame_miss(fr::QTTFrames, X::AbstractVector)
     norm_X = tt_norm(X)
     norm_X > 0 || return 0.0
     difference = tt_add(X, tt_scale(frame_state(fr, frame_project(fr, nothing, X)), -1.0))
-    return norm(first(first(tt_compress(difference)))) / norm_X
+    return norm(last(_tt_left_qr(difference))) / norm_X
 end
 
 "Largest isometry defect `||Q'Q - I||` over the frame cores (`W` left, `Z` right)."

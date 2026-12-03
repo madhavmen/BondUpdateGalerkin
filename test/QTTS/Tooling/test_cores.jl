@@ -5,7 +5,7 @@
 
 using Test, LinearAlgebra
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QTTS
-import BondUpdateGalerkin.QTTS: _tc
+import BondUpdateGalerkin.QTTS: _tc, _tt_left_qr
 
 include(joinpath(@__DIR__, "..", "..", "common", "qtt_fixtures.jl"))
 
@@ -67,6 +67,19 @@ end
     T, bound = tt_compress(C; tol = 1e-2)
     @test _relerr(tt_dense(T), A) <= bound + 1e-12
     @test maximum(tt_ranks(T)) <= maximum(tt_ranks(C))
+    # the left QR sweep alone: the same TT, left-isometric cores, the norm in the last core; on a
+    # difference that cancels to 1e-9 it reads the norm as the full compression did (`frame_miss`)
+    swept = _tt_left_qr(C)
+    @test _relerr(tt_dense(swept), A) < 1e-12
+    for site = 1:(length(swept)-1)
+        matrix = reshape(swept[site], :, size(swept[site], 3))
+        @test opnorm(matrix' * matrix - I) < 1e-12
+    end
+    @test norm(last(swept)) ≈ norm(A) rtol = 1e-12
+    difference = tt_add(C, tt_scale(C, -(1 - 1e-9)))
+    @test norm(last(_tt_left_qr(difference))) ≈ 1e-9 * norm(A) rtol = 1e-5
+    @test norm(last(_tt_left_qr(difference))) ≈ norm(first(first(tt_compress(difference)))) rtol =
+        1e-10
 end
 
 @testset "1D and 3D embedding ($o, $e)" for (o, e) in ORDERS

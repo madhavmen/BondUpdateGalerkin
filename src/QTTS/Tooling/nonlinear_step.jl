@@ -340,10 +340,16 @@ function qtt_bug_step!(
         final_root = root
         frames = build_frames(Any[keep...]; final_root = final_root)
         info, out = engine_info[], engine_state[]
-        # the shifted exponential is exp(tau (H - <H>)): restore the scalar exp(tau <H>)
+        # the shifted exponential is exp(tau (H - <H>)): restore the scalar exp(tau <H>) on the gauge
+        # centre the truncation leaves (a re-gauge through dense cores cost two SVD sweeps a step)
         shift = shift_of(final_root)
-        iszero(shift) ||
-            (out = qtt_mps(tt_scale(qtt_cores(out), exp(tau * shift)); center = out.center))
+        if !iszero(shift)
+            if 1 <= out.center <= length(out)
+                out[out.center] = TLArray(exp(tau * shift) * out[out.center])
+            else
+                out = qtt_mps(tt_scale(qtt_cores(out), exp(tau * shift)))
+            end
+        end
         _replace_state!(psi, out)
         root_error = info.ledger.expv_err
         engine_stats = (

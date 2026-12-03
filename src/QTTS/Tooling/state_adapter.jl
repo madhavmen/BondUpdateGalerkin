@@ -97,15 +97,28 @@ function qtt_to_mpo(W::AbstractVector)
     _require_none("qtt_to_mpo")
     L = length(W)
     L >= 2 || throw(ArgumentError("qtt_to_mpo needs at least two sites"))
-    q = _bit_space()
-    tmpl = onsite_mpo(L, [q.I for _ = 1:L]; Iloc = q.I)
+    inds = _bit_mpo_inds(L)
     T = mapreduce(eltype, promote_type, W; init = ComplexF64)
     return MPO(
-        Any[
-            _none_tensor(Array{T,4}(permutedims(W[i], (1, 3, 2, 4))), Telum.inds(tmpl[i])) for
-            i = 1:L
-        ],
+        Any[_none_tensor(Array{T,4}(permutedims(W[i], (1, 3, 2, 4))), inds[i]) for i = 1:L],
     )
+end
+
+# The operator legs of an `L`-site `onsite_mpo`, per `L`: a QTT step converts its operator every
+# step, and building the identity template each time cost 2% of a small-h heat step (`TLIndex` is
+# immutable, so the legs are shared safely).
+const _BIT_MPO_INDS = Dict{Int,Vector{Any}}()
+const _BIT_MPO_INDS_LOCK = ReentrantLock()
+
+"The legs of every site of an `L`-site `onsite_mpo` on the bit space, built once per `L`."
+function _bit_mpo_inds(L::Int)
+    return lock(_BIT_MPO_INDS_LOCK) do
+        get!(_BIT_MPO_INDS, L) do
+            q = _bit_space()
+            template = onsite_mpo(L, [q.I for _ = 1:L]; Iloc = q.I)
+            Any[Telum.inds(template[site]) for site = 1:L]
+        end
+    end
 end
 
 "The operator cores `(w_l, out, in, w_r)` of a `:none` MPO (inverse of `qtt_to_mpo`)."

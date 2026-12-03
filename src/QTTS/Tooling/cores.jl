@@ -96,17 +96,7 @@ function tt_compress(
     relative::Bool = true,
 )
     L = length(C0)
-    T = mapreduce(eltype, promote_type, C0)
-    C = [Array{T,3}(c) for c in C0]
-    for k = 1:(L-1)
-        chi, d, r = size(C[k])
-        F = qr(reshape(C[k], chi * d, r))
-        Q = Matrix(F.Q)
-        m = size(Q, 2)
-        C[k] = reshape(Q, chi, d, m)
-        c2, d2, r2 = size(C[k+1])
-        C[k+1] = reshape(F.R * reshape(C[k+1], c2, d2 * r2), m, d2, r2)
-    end
+    C = _tt_left_qr(C0)
     nrm = norm(C[L])
     delta = (relative ? tol * nrm : tol) / sqrt(max(L - 1, 1))
     disc = 0.0
@@ -125,6 +115,33 @@ function tt_compress(
         )
     end
     return C, (nrm > 0 ? disc / nrm : 0.0)
+end
+
+"""
+    _tt_left_qr(C) -> C
+
+A copy of the TT `C` swept left to right by thin Householder QRs: cores 1 to L-1 are left
+isometries and the last core holds the whole state, so `norm(last(C))` is `||C||` without the Gram's
+cancellation.
+"""
+function _tt_left_qr(C0::AbstractVector)
+    T = mapreduce(eltype, promote_type, C0)
+    C = [Array{T,3}(core) for core in C0]
+    for site = 1:(length(C)-1)
+        left_rank, site_dim, right_rank = size(C[site])
+        factorization = qr(reshape(C[site], left_rank * site_dim, right_rank))
+        isometry = Matrix(factorization.Q)
+        new_rank = size(isometry, 2)
+        C[site] = reshape(isometry, left_rank, site_dim, new_rank)
+        next_left, next_dim, next_right = size(C[site+1])
+        C[site+1] = reshape(
+            factorization.R * reshape(C[site+1], next_left, next_dim * next_right),
+            new_rank,
+            next_dim,
+            next_right,
+        )
+    end
+    return C
 end
 
 "Bond dimensions `chi_1 ... chi_{L-1}` of a TT or operator chain."

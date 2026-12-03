@@ -46,7 +46,8 @@
 #      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_TDVP_KRYLOV_TOL
 #      (1e-12, TDVP2's local exponential tolerance), HD_TDVP_TOLT (= HD_TOLT, TDVP2's per-cut
 #      truncation), HD_FACTORIZATION ("auto" = the rank-revealing QR; "svd" = the former SVD step,
-#      `cbe_bug_step!(factorization)`), HD_WARMUP (1),
+#      `cbe_bug_step!(factorization)`), HD_TOL_SCALING ("order"; "fixed" = HD_TOLB / HD_TOLT at
+#      every h, `qtt_bug_step!(tol_scaling)`), HD_WARMUP (1),
 #      HD_FIELD_TIMES ("" = none).
 
 include(joinpath(@__DIR__, "common.jl"))
@@ -174,6 +175,10 @@ const TDVP_TOL_TRUNC = env_float("HD_TDVP_TOLT", TOL_TRUNC)
 # Every split, orthonormalisation and rank decision of the BUG step (`cbe_bug_step!(factorization)`):
 # "auto" the sectorwise rank-revealing QR, "svd" the former SVD step. TDVP2 keeps its SVD.
 const FACTORIZATION = Symbol(env_string("HD_FACTORIZATION", "auto"))
+# `qtt_bug_step!(tol_scaling)`: "order" (default) holds HD_TOLB / HD_TOLT at h = 0.1 and scales them
+# by (h / 0.1)^(order + 1) below it, so a small step is also a stricter one; "fixed" uses them as
+# given at every h, as TDVP2 uses its own (for a comparison at the same step and tolerances).
+const TOL_SCALING = Symbol(env_string("HD_TOL_SCALING", "order"))
 const WARMUP = env_int("HD_WARMUP", 1) == 1
 const FIELD_TIMES = env_list("HD_FIELD_TIMES", "")
 const IMAGE_STRIDE = max(1, 2^BITS ÷ 256)
@@ -286,8 +291,10 @@ function arm_step(arm, flow)
         expansion = EXPANSION,
         bond_ceiling_factor = CEILING_FACTOR,
         # forwarded unscaled to cbe_bug_step!, so scaled here like the step's tol_basis
-        krylov_rank_tol = KRYLOV_RANK_RATIO * qtt_step_tolerance(TOL_BASIS, h, arm.order),
+        krylov_rank_tol = KRYLOV_RANK_RATIO *
+                          qtt_step_tolerance(TOL_BASIS, h, arm.order; scaling = TOL_SCALING),
         factorization = FACTORIZATION,
+        tol_scaling = TOL_SCALING,
     )
 end
 
@@ -443,7 +450,8 @@ println(
     "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
     "$(EXPANSION.acceptance_factor), holdout $(EXPANSION.holdout_width), tail ",
     "$(EXPANSION.tail_factor), cap selection $(EXPANSION.cap_selection), ceiling factor ",
-    "$(something(CEILING_FACTOR, "default"))), factorization $FACTORIZATION",
+    "$(something(CEILING_FACTOR, "default"))), factorization $FACTORIZATION, tolerance scaling ",
+    "$TOL_SCALING",
 )
 @printf("start rank %d\n", maximum(tt_ranks(U0_CORES)))
 flush(stdout)

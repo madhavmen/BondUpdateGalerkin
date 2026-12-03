@@ -125,4 +125,11 @@ end
         @test _relerr(vec(tt_dense(qtt_cores(out))), op_dense(W) * vec(tt_dense(C))) < 1e-12
         @test inner_product(qtt_mps(C), out) ≈ tt_dot(C, op_apply(W, C)) rtol = 1e-12
     end
+    # a second operator on the same length reuses the cached legs and still applies its matrix
+    scaled = qtt_to_mpo(op_scale(W, -2.0))
+    C = _random_tt(_tt_ranks(L, 3); rng = Random.MersenneTwister(L + 1))
+    @test _relerr(
+        vec(tt_dense(qtt_cores(mpo_product(scaled, qtt_mps(C))))),
+        -2.0 * op_dense(W) * vec(tt_dense(C)),
+    ) < 1e-12
 end

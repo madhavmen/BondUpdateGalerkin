@@ -33,6 +33,13 @@ minor version may change the public API.
   packed factors (`factorization.R` copied the triangle per access); allocated bytes per stiff BUG2
   run 7.7 -> 3.7 GB. Each step's errors equal its predecessor's to every digit, except the
   eigenbasis weight and the block sum (rounding: rank flips of one direction, chi unchanged).
+- QTT step overhead outside the engine (profiled at small h, where it is ~10% of a heat step,
+  hov18prof 18417633): `qtt_bug_step!` restores the exponential root's scalar `exp(tau <H>)` on the
+  gauge centre the truncation leaves, instead of a round trip through dense cores and two SVD
+  gauge sweeps (`qtt_mps`); the `frame_miss` audit reads its norm from the left QR sweep alone
+  (`_tt_left_qr`, shared with `tt_compress`) instead of a full SVD compression; `qtt_to_mpo`
+  builds the identity template's legs once per length. Rounding only (the state's gauge on exit,
+  the audit's last digits). Heat driver: `HD_TOL_SCALING` (`qtt_bug_step!(tol_scaling)`).
 - Test opt-out: the MPDO tests (`test_krylov_cbe`, `test_liouville` OS-U3) name the sequential
   Krylov stage (`krylov_rank_tol = 0`, `mode = :rank_tail`), the method they grade; under the
   ranked default the MPDO trace and Hermiticity drift (trace 0.951, min eigenvalue -0.017).
