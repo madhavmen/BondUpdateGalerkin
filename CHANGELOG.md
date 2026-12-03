@@ -40,6 +40,10 @@ minor version may change the public API.
   (`_tt_left_qr`, shared with `tt_compress`) instead of a full SVD compression; `qtt_to_mpo`
   builds the identity template's legs once per length. Rounding only (the state's gauge on exit,
   the audit's last digits). Heat driver: `HD_TOL_SCALING` (`qtt_bug_step!(tol_scaling)`).
+  Measured (hov19fix 18418206, Intel E5-2680 v4, -t 1, same node, two runs each): BUG2 heat nu 1e-2
+  h 0.00625 119.0 -> 107.1 s (-10%), nu 1e-3 h 0.0125 75.1 -> 67.1 s (-11%), nu 1e-2 h 0.25 12.4
+  -> 12.1 s; errors 3.53e-12 -> 3.56e-12, 2.70e-11 -> 2.63e-11, 1.61e-9 -> 1.79e-9 (a kept rank
+  flipped by one; max chi unchanged).
 - Test opt-out: the MPDO tests (`test_krylov_cbe`, `test_liouville` OS-U3) name the sequential
   Krylov stage (`krylov_rank_tol = 0`, `mode = :rank_tail`), the method they grade; under the
   ranked default the MPDO trace and Hermiticity drift (trace 0.951, min eigenvalue -0.017).
@@ -61,6 +65,22 @@ minor version may change the public API.
   BUG2's cheapest run at about 1/5 of the wall (nu 1e-2: 1.7e-9 in 12 s against 7.5e-9 in 67 s;
   nu 1e-3: 1.1e-9 in 5 s against 3.7e-9 in 23 s). Per step at small h, TDVP2 is the cheaper one.
   Job hov18fair 18398798 (also: full suite 7397/7397 under the new Lanczos default).
+- The tolerances above are not like for like at small h: `qtt_bug_step!` scales BUG2's `tol_basis`
+  and `tol_trunc` by (h/0.1)^3 (`tol_scaling = :order`), 4000x stricter at h 0.00625, while TDVP2's
+  stay fixed. Rerun with BUG2 at fixed tolerances (`HD_TOL_SCALING=fixed`; 1e-7/1e-9 and
+  1e-8/1e-10), Intel E5-2680 v4, -t 1, two runs each (median; spread <= 15%), job hov19fix
+  18418206. Smallest h: nu 1e-2 h 0.00625 (320 steps), BUG2 scaled 3.6e-12 in 111 s, fixed
+  1e-7/1e-9 1.1e-8 in 78 s, fixed 1e-8/1e-10 1.2e-9 in 87 s, TDVP2 2.7e-8 in 51 s (1e-10) and
+  7.0e-9 in 63 s (1e-11); nu 1e-3 h 0.0125 (160 steps), BUG2 2.6e-11 in 71 s, 1.9e-8 in 49 s,
+  1.4e-9 in 57 s, TDVP2 5.2e-9 in 28 s and 5.1e-9 in 35 s. So at the same small h and comparable
+  tolerances TDVP2 costs 0.58-0.75x BUG2's wall per step, at 4-6x BUG2's error (BUG2 1e-8/1e-10);
+  with fixed tolerances BUG2's error grows with the step count (per-step truncation accumulates:
+  nu 1e-2, 1e-8/1e-10, 1.1e-10 at 8 steps, 1.2e-9 at 320). BUG2's cost advantage is stability at
+  large h, not its per-step cost: its cheapest run reaches every TDVP2 error at 3-9.5x less wall
+  (nu 1e-2: 1.8e-9 in 11.8 s at h 0.25, against TDVP2's best 7.0e-9 in 63 s), 1.4-7.8x at nu 1e-3
+  (1.3e-9 in 4.5 s at h 0.5); the only BUG2 runs TDVP2 matches are 1e-7/1e-9 at the smallest h (nu 1e-3 also h 0.025),
+  where the accumulated truncation dominates.
+  Full suite 7422/7422 at 4afeebf in the same job.
 
 ### Changed (numerical: the default basis selection)
 
