@@ -27,10 +27,17 @@ function _polar_frame(frame, side::Symbol)
     res = svd(frame, side === :left ? (1, 2) : (1,), _TAG_POL_A, _TAG_POL_B; cutoff = 0.0)
     # `U S^0 Vd`: S with unit singular values carries the tags and arrows that join U to Vd
     unit_values = res.S
-    # 1 for a kept singular value, 0 for an exact zero (so a rank-deficient frame stays so)
-    unit(value) = iszero(value) ? zero(value) : one(value)
     for block in eachindex(unit_values.RMTs)
         unit_values.isdefined[block] || continue
+        # Telum stores a singular value s of a sector whose irrep has dimension d as s sqrt(d) (its
+        # rank-2 Clebsch-Gordan factor is normalised to unit norm), so the stored unit is sqrt(d):
+        # 1 under an abelian symmetry, sqrt(2j + 1) for spin j under SU(2). Writing 1 there scaled
+        # every spin-j column by 1 / sqrt(2j + 1) (pzpolar 18422342: polar(2A) had half the norm of
+        # the isometry A), and the order-p closure lost the state (<psi|psi> = 2^-8 after one SU(2)
+        # BUG2 step at L = 8, pzdiag 18422281).
+        stored_unit = sqrt(_sector_irrep_dimension(unit_values, block))
+        # the unit for a kept singular value, 0 for an exact zero (a rank-deficient frame stays so)
+        unit(value) = iszero(value) ? zero(value) : oftype(value, stored_unit)
         matrix_block = unit_values.RMTs[block]
         matrix_block isa Telum.DiagRMT ? (matrix_block.diag .= unit.(matrix_block.diag)) :
         (unit_values.RMTs[block] = map(unit, matrix_block))

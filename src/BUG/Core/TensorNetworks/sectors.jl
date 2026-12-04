@@ -256,18 +256,29 @@ Quote whichever the comparison needs -- but quote which one.
 """
 function state_dim(tensor, leg::Int)
     symmetries = symm(tensor)
-    symmetry_count = length(symmetries)
     tot = 0
     for (charge, block_dim) in Telum.spaces(tensor)[leg]
-        # Irrep dimension of the sector: the product over the symmetry factors.
-        irrep_weight = 1
-        for symmetry_index = 1:symmetry_count
-            irrep_weight *= dimension(symmetries[symmetry_index], charge[symmetry_index])
-        end
-        tot += block_dim * irrep_weight
+        tot += block_dim * _irrep_dimension(symmetries, charge)
     end
     return tot
 end
+
+"Irrep dimension of the sector `charge`: the product over the symmetry factors (1 if all abelian)."
+function _irrep_dimension(symmetries, charge)
+    irrep_weight = 1
+    for symmetry_index in eachindex(symmetries)
+        irrep_weight *= dimension(symmetries[symmetry_index], charge[symmetry_index])
+    end
+    return irrep_weight
+end
+
+"""
+    _sector_irrep_dimension(tensor, block) -> Int
+
+Irrep dimension of the sector of `tensor`'s stored block `block` (read off its first leg's label;
+every leg of a block of a rank-2 tensor carries the same irrep or its dual, of equal dimension).
+"""
+_sector_irrep_dimension(tensor, block::Int) = _irrep_dimension(symm(tensor), tensor.qlabels[block][1])
 
 """
     state_bond_dims(psi) -> Vector{Int}

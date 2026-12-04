@@ -38,6 +38,7 @@ end
     run_testfile("BUG/Core/TensorNetworks/test_mpo.jl")
     run_testfile("BUG/Core/Sweeps/test_frames.jl")
     run_testfile("BUG/Core/Sweeps/test_frontier_compression.jl")
+    run_testfile("BUG/Core/Sweeps/test_polar_frame_su2.jl")
     run_testfile("BUG/Core/Interfaces/test_state_conformance.jl")
     run_testfile("BUG/Core/LocalSolvers/test_krylov.jl")
     run_testfile("BUG/Core/LocalSolvers/test_krylov_weights.jl")
@@ -55,6 +56,7 @@ end
     run_testfile("BUG/ITE/test_schedules.jl")
     run_testfile("BUG/TimeEvolution/test_parallel_half_sweeps.jl")
     run_testfile("BUG/TimeEvolution/test_step_keep_states.jl")
+    run_testfile("BUG/TimeEvolution/test_step_gauge_centre.jl")
     run_testfile("BUG/TimeEvolution/test_fixtures_b155550.jl")
     run_testfile("BUG/TimeEvolution/test_stage_solvers.jl")
     # QMB

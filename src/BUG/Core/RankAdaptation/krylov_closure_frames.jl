@@ -241,13 +241,16 @@ factor: the SVD's `U S` / `S V'` or the QR's `R`), so any gauge works.
 """
 function _projection_miss(psi::SymMPS, left_frames, right_frames, root_link::Int)
     site_count = length(psi)
-    # right_factor[site] right_factor[site]' = Gram of psi[site..L] on link_site
+    # right_factor[site] right_factor[site]' = Gram of psi[site..L] on link_site. Each carried
+    # factor's split leg is renamed per site: the next split's new leg would otherwise carry the
+    # same default tag ("qrR") and, when the arrows coincide (a state gauged to a centre > 1),
+    # the same index -- a duplicate leg Telum refuses (as `canonical_form` retags its splits).
     right_factor = Vector{Any}(undef, site_count)
     for site = site_count:-1:2
         carried =
             site == site_count ? psi[site_count] :
             contract(psi[site], (3,), right_factor[site+1], (1,))
-        right_factor[site] = last(_isometry_split(carried, 1))
+        right_factor[site] = TLArray(setitag(last(_isometry_split(carried, 1)), 2, "missR,$site"))
     end
     miss2 = 0.0
     # Left side: the part of each carried site outside its left frame, weighted by the rest.
@@ -261,10 +264,13 @@ function _projection_miss(psi::SymMPS, left_frames, right_frames, root_link::Int
     end
     # left_factor[bond]' left_factor[bond] = Gram of P_L psi on link_{bond+1}
     left_factor = Vector{Any}(undef, site_count - 1)
-    left_factor[root_link] = last(_isometry_split(AL, 2))
+    # (the split legs renamed per bond, as the right factors above)
+    left_factor[root_link] =
+        TLArray(setitag(last(_isometry_split(AL, 2)), 1, "missL,$root_link"))
     for bond = (root_link+1):(site_count-1)
-        left_factor[bond] =
+        split_factor =
             last(_isometry_split(contract(left_factor[bond-1], (2,), psi[bond], (1,)), 3))
+        left_factor[bond] = TLArray(setitag(split_factor, 1, "missL,$bond"))
     end
     # Right side, inside the left frames: each carried site's part outside its right frame.
     AR = nothing

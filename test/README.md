@@ -21,6 +21,7 @@ never against the code under test.
 | | `test_mpo.jl` | An on-site MPO and the exact MPO-MPS product, with and without U(1). |
 | `BUG/Core/Sweeps/` | `test_frames.jl` | The canonical two-site bond snapshot `BondFrame`. |
 | | `test_frontier_compression.jl` | `frontier_tol`: compressed closure frontiers. |
+| | `test_polar_frame_su2.jl` | The closure's polar frame under SU(2) (stored unit singular value `sqrt(2j + 1)`): `polar(2A) = A` for SU(2) and U(1) isometries; one SU(2) Heisenberg BUG step (orders 2, 3) keeps the norm and energy and matches a sub-stepped SU(2) TDVP2 step. |
 | `BUG/Core/Interfaces/` | `test_state_conformance.jl` | The state contract, one suite for every state type and symmetry (QTT fields included). |
 | `BUG/Core/LocalSolvers/` | `test_krylov.jl` | The Krylov exponential and the root methods' stability functions; Gram-Schmidt in one sum (`_minus_combination`) against the pairwise sum, and CGS2; `tensor_inner`'s block dot (`Telum._dot_aligned`) against the contraction (U(1), none). |
 | | `test_krylov_weights.jl` | The Krylov stopping weights against a dense exponential; the root's guarded tail; `_tridiag_eigen`; the propagated weight (`krylov_weight = :propagated`): exact on a unitary step, optimistic on a stiff heat Laplacian. |
@@ -34,6 +35,7 @@ never against the code under test.
 | `BUG/Randomised/` | `test_expansion.jl` | Test A on singular-value lists, and the DD-QR expansion on a two-spin entangling step. |
 | | `test_rrqr_tail.jl` | `rank_selection = :rrqr`: the default `:auto` resolved per symmetry, the cross-sector tail rule on plain row weights, the pivoted-QR tail as the exact residual, the ranked candidates of any rank (`_ranked_bases`: exactly that many orthonormal directions, residual falling with the rank, never below the SVD's), and the XX step against dense `exp(-i t H)` (U(1) and no symmetry; `:rank_tail`, `:rank_adaptive`, `:fixed` and the `:adaptive` controller's `cap_selection = :ranked`, each no less accurate than `:svd`) and free fermions. |
 | `BUG/TimeEvolution/` | `test_step_keep_states.jl` | Kept states (`keep_states`, `keep_tols`) and frames-only builds. |
+| | `test_step_gauge_centre.jl` | A QTT heat step from every gauge centre equals the centre-1 step (the projection check's split legs). |
 | | `test_parallel_half_sweeps.jl` | Parallel half-sweeps equal serial ones (order 1 and 2). |
 | | `test_fixtures_b155550.jl` | Regression against the frozen runs in `fixtures/b155550/` (XX chain under U(1) and without symmetry). |
 | | `test_stage_solvers.jl` | The implicit Runge-Kutta stage solver in the root space, GMRES variants included. |
