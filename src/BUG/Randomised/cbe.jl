@@ -244,182 +244,77 @@ The default [`BasisExpansion`](@ref) of `cbe_bug_step!`: each frame grows by the
 MPO-streamed, QR-only CBE ([`dd_cbe_expand`](@ref)), and the frontier sweeps sketch and estimate
 their outside-space action with the sector-graded Gaussian probes of this file.
 
-The default selection is the ranked randomised SVD of the double-discarded complement
-(`mode = :rank_adaptive`): a Gaussian sketch of the DD-projected two-site action, ranked by one
-rank-revealing QR per sector (`rank_selection = :auto`; the SVD under SU(2)), the smallest rank
-whose residual an INDEPENDENT holdout sketch accepts. With the ranked residual Krylov stage
-(`cbe_bug_step!(krylov_rank_tol)`, default `tol_basis`) it is the setting every benchmark since
-2026-11-28 runs (XX domain wall and 2D heat, `benchmarks/`). The former XX default, the
-single-sketch `:rank_tail` (8 columns, no holdout; its accuracy rests on the order-2 global
-Krylov closure), stays available. The local recurrence is Lanczos on a Hermitian step and
-Arnoldi otherwise (`krylov_mode = :auto`).
+Three selections (`mode`):
+
+- `:rank_adaptive` (default): a Gaussian sketch of the DD-projected two-site action, ranked by one
+  rank-revealing QR per sector (`rank_selection = :auto`; the SVD under SU(2)); the smallest rank
+  whose residual an INDEPENDENT holdout sketch accepts.
+- `:adaptive`: residual-certified incremental sketches, each checked on an independent holdout.
+- `:fixed`: `fixed_width` sketch columns (the oversampling), the strongest `fixed_rank` directions
+  kept (the retention), no validation. Both must be positive.
+
+The local Krylov stage stops at its residual tolerance, Lanczos on a Hermitian step and Arnoldi
+otherwise (`krylov_mode = :auto`); `krylov_fixed_depth = N > 0` also stops it after `N` vectors,
+whichever comes first. With the ranked residual Krylov stage (`cbe_bug_step!(krylov_rank_tol)`,
+default `tol_basis`) the defaults are the setting every benchmark since 2026-11-28 runs.
 """
 Base.@kwdef struct DDQRExpansion <: BasisExpansion
-    # The DD rank selection. :rank_adaptive (default) / :rank_fast: minimal rank per sector,
-    # confirmed on an independent holdout (:rank_fast with a smaller pilot and holdout and at most
-    # 64 columns per draw). :rank_tail: one sketch of `fixed_width` columns, the rank bisected on
-    # that sketch's own tail (<= tail_factor of the bond's sample share), no holdout -- an
-    # UNcertified heuristic whose state accuracy the global Krylov closure checks (the XX default
-    # until 2026-11-30). :adaptive: residual-certified incremental sketches with an independent
-    # holdout. :fixed: `fixed_width` columns, `fixed_rank` kept, no validation (the fixed baseline).
+    # The DD selection (`CBE_MODES`). :rank_adaptive (default): minimal rank per sector, confirmed
+    # on an independent holdout. :adaptive: residual-certified incremental sketches with an
+    # independent holdout. :fixed: `fixed_width` columns, `fixed_rank` kept, no validation.
     mode::Symbol = :rank_adaptive
-    # Sketch width of :rank_tail and :fixed; ignored by the other modes.
+    # :fixed's sketch width (oversampling) and retained rank, both positive under :fixed;
+    # ignored by the other modes.
     fixed_width::Int = 8
     fixed_rank::Int = 0
-    # For :rank_adaptive or :rank_fast: initial rank-selection pilot width.
-    # :rank_fast uses a minimal pilot + same-width independent confirmation,
-    # reducing MPO actions when the local DD residual is easily compressed.
+    # :rank_adaptive's initial rank-selection pilot width.
     rank_initial_width::Int = 4
-    # Force a minimum number of DD directions on a trial after the combined
-    # K/L + global closure failed (the independent DD residual alone can pass).
-    rank_floor::Int = 0
-    # :rank_tail's acceptance: the sketch tail may keep at most this share of the bond's sample
-    # allowance.
-    tail_factor::Float64 = 0.10
-    # The rank pick of every ranked DD selection. :rank_tail on its one sketch: :rrqr reads every
-    # rank's tail off one column-pivoted (rank-revealing) QR per charge sector (abelian symmetries
-    # only); :svd bisects over SVD ranks (one SVD, reorthogonalisation and residual per
-    # candidate). The candidate ranks of :rank_adaptive / :rank_fast, :fixed's fixed_rank and
-    # cap_selection = :ranked take the strongest directions of the same factorisation
-    # (`_ranked_bases`). :auto is :rrqr, and :svd under SU(2), whose sector blocks are not plain
+    # The rank pick of every ranked DD selection: the candidate ranks of :rank_adaptive and
+    # :fixed's `fixed_rank` take the strongest directions of one factorisation (`_ranked_bases`).
+    # :rrqr is one column-pivoted (rank-revealing) QR per charge sector (abelian symmetries only),
+    # :svd the SVD. :auto is :rrqr, and :svd under SU(2), whose sector blocks are not plain
     # matrices (`_resolve_rank_selection`).
     rank_selection::Symbol = :auto
+    # The independent holdout sketch of :rank_adaptive and :adaptive, in columns.
     holdout_width::Int = 4
-    # 1 = existing sequential controller; >1 adds multiple charge-targeted
-    # discovery blocks per independent holdout checkpoint.
-    batch_blocks::Int = 1
-    # :storage = historical first-sector trimming; :ranked (formerly :svd) = the strongest
-    # directions of the THIN projected DD sketch by the rank pick of `rank_selection` if the
-    # 1.2*chi_b rank cap binds (`CAP_SELECTIONS`).
-    cap_selection::Symbol = :storage
-    acceptance_factor::Float64 = 1.0
     # The local Krylov recurrence of the K/L frames and the frontier sweeps: :auto (Lanczos on a
     # Hermitian step, Arnoldi otherwise; resolved by `cbe_bug_step!` from `hermitian`), :lanczos
     # (Hermitian one-site generators only) or :arnoldi (any generator).
     krylov_mode::Symbol = :auto
-    # 0: residual-controlled stop; >0: fixed depth (experimental baseline).
+    # 0: the chain stops at its residual tolerance only. N > 0: it also stops after N vectors,
+    # whichever comes first (`_krylov_stop`); a chain cut at N with weight left reports it.
     krylov_fixed_depth::Int = 0
-    # The local Krylov stopping weight (`KRYLOV_WEIGHTS`, `_kry_weight`). :unit bounds the
-    # defect's propagation over the rest of the step by 1 (exact for a unitary propagator).
-    # :propagated replaces that 1, while the local generator is not skew-Hermitian, by the
-    # Krylov estimate ||exp((1-s) tau H_{k+1}) e_{k+1}|| (at most 1), each direction scored one
-    # step later; unitary steps keep :unit exactly. Experimental, default off: on a stiff dense
-    # heat Laplacian it is 1.2-80x below the true local error (`_kry_weight`).
-    krylov_weight::Symbol = :unit
-    # What a RANKED local Krylov stage (`krylov_rank_tol > 0`) of the state's chain ranks
-    # (`KRYLOV_CANDIDATES`, `_krylov_enrich`). :chain: the chain's vectors at their weights.
-    # :trajectory: the same chain and stop, but the principal directions of the local solution it
-    # converged to, over the step (L2 in time) and at its end (`_trajectory_candidates`); a stiff
-    # dissipative step then keeps the directions its solution holds, not the decayed ones the
-    # polynomial chain passes through. Experimental, default off. Closure frontiers: below.
-    krylov_candidates::Symbol = :chain
-    # The same choice for the ranked local Krylov stages of the order-p closure frontiers (the
-    # frontier sweeps' chains, seeded by a frontier, not the state): :trajectory ranks the
-    # principal directions of the frontier's local evolution over the step, in the absolute
-    # normalisation of the frontier weights. Experimental, default off.
-    krylov_frontier_candidates::Symbol = :chain
-    # true: a Lanczos chain also reorthogonalises every other vector past depth 20 against its whole
-    # basis (`_lanczos_chain(periodic_reorth)`), on top of the partial reorthogonalisation Simon's
-    # estimate triggers. false (default, USER 12-02) drops that pass; the estimate never saw it, so
-    # the partial reorthogonalisation fires as before. Measured (hov16pr, hov17tri): stiff heat BUG4
-    # 3-10% faster, BUG2 neutral, errors within the rank-flip scatter (-12..+22%), chi unchanged;
-    # XX domain wall unchanged (its chains stay below depth 20). Arnoldi is unaffected.
-    lanczos_periodic_reorth::Bool = false
-    # true: the half-sweeps also run this CBE on every local Krylov direction whose weight exceeds
-    # the Krylov allowance (`expands_krylov_directions`), so the frame takes the directions of
-    # H^k Theta that reach outside the opposite frame. One extra sketch per such direction.
-    krylov_cbe::Bool = false
-    # With krylov_cbe: collect the chain's directions and grow the frame from all of them once per
-    # bond, after the chain (`batches_krylov_directions`, `expand_frame_directions`): one probe, the
-    # probe's half of the stream once, one rank-revealing QR. Abelian symmetries only.
-    krylov_cbe_batch::Bool = false
-    # The batched sketch (`KRYLOV_CBE_SKETCHES`). :stacked: every direction on every probe column,
-    # one stream close and one P^D per direction. :mixed: each probe column on its own Gaussian
-    # combination of the directions, one stream close and one P^D per bond.
-    krylov_cbe_sketch::Symbol = :stacked
-    # true: the state CBE of each half-sweep bond also builds the opposite-side partner of the
-    # directions it selects (`partners_opposite_frame`, `_opposite_partner`), so the local Krylov
-    # chain runs on `[V0, V_aug]` (left) / `[U0, U_aug]` (right) rather than on `V0` / `U0`. One
-    # extra streamed two-site application per bond side, as wide as the selection.
-    krylov_partner::Bool = false
-    # With the per-direction krylov_cbe: feed each in-chain CBE forward
-    # (`forwards_krylov_directions`). It also grows the chain's opposite isometry by its partner and
-    # the next Krylov step runs in that grown space (Arnoldi, whatever krylov_mode says), so the
-    # chain alternates randomised QR and Krylov steps, each on the other's output. Implies the
-    # state CBE's partner.
-    krylov_cbe_forward::Bool = false
 end
+
+"The DD selections of [`DDQRExpansion`](@ref) and [`dd_cbe_expand`](@ref)."
+const CBE_MODES = (:rank_adaptive, :adaptive, :fixed)
 
 # An unresolved `:auto` (a strategy used outside `cbe_bug_step!`) runs Arnoldi, valid for any
 # generator.
 krylov_controls(policy::DDQRExpansion) = (
     recurrence = policy.krylov_mode === :auto ? :arnoldi : policy.krylov_mode,
     fixed_depth = policy.krylov_fixed_depth,
-    weight_rule = policy.krylov_weight,
-    candidate_rule = policy.krylov_candidates,
-    frontier_candidate_rule = policy.krylov_frontier_candidates,
-    periodic_reorth = policy.lanczos_periodic_reorth,
 )
 
-expands_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe
-
-batches_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe_batch
-
-# Feeding the chain forward starts from the state CBE's output on both sides.
-partners_opposite_frame(policy::DDQRExpansion) = policy.krylov_partner || policy.krylov_cbe_forward
-
-forwards_krylov_directions(policy::DDQRExpansion) = policy.krylov_cbe_forward
-
 function resolve_krylov_recurrence(policy::DDQRExpansion, hermitian::Bool)
+    # Refused here, once per step on the calling task, not inside a concurrent half-sweep.
+    policy.mode in CBE_MODES ||
+        throw(ArgumentError("mode must be one of $(CBE_MODES), got $(policy.mode)"))
     policy.krylov_mode in (:auto, KRYLOV_RECURRENCES...) || throw(
         ArgumentError("krylov_mode must be :auto, :lanczos or :arnoldi, got $(policy.krylov_mode)"),
     )
-    # Refused here, once per step on the calling task, not inside a concurrent half-sweep.
+    policy.krylov_fixed_depth >= 0 || throw(
+        ArgumentError("krylov_fixed_depth must be nonnegative, got $(policy.krylov_fixed_depth)"),
+    )
     policy.rank_selection in RANK_SELECTIONS || throw(
         ArgumentError("rank_selection must be :auto, :rrqr or :svd, got $(policy.rank_selection)"),
     )
-    _check_krylov_cbe_sketch(policy.krylov_cbe_sketch)
-    _check_cap_selection(policy.cap_selection)
-    policy.krylov_weight in KRYLOV_WEIGHTS || throw(
-        ArgumentError(
-            "krylov_weight must be one of $(KRYLOV_WEIGHTS), got $(policy.krylov_weight)",
-        ),
-    )
-    # The deferred score of :propagated and a chain whose space grows while it runs do not mix.
-    policy.krylov_weight === :propagated &&
-        policy.krylov_cbe_forward &&
-        throw(ArgumentError("krylov_weight = :propagated does not combine with krylov_cbe_forward"))
-    for (name, rule) in (
-        (:krylov_candidates, policy.krylov_candidates),
-        (:krylov_frontier_candidates, policy.krylov_frontier_candidates),
-    )
-        rule in KRYLOV_CANDIDATES ||
-            throw(ArgumentError("$name must be one of $(KRYLOV_CANDIDATES), got $rule"))
-    end
-    # A chain fed forward runs on a growing space: its Hessenberg mixes the operators it ran on, so
-    # it holds no one trajectory.
-    policy.krylov_candidates === :trajectory &&
-        policy.krylov_cbe_forward &&
-        throw(
-            ArgumentError(
-                "krylov_candidates = :trajectory does not combine with krylov_cbe_forward",
-            ),
-        )
-    # The batched CBE runs after the chain, so it has nothing to feed forward.
-    policy.krylov_cbe_forward &&
-        (!policy.krylov_cbe || policy.krylov_cbe_batch) &&
-        throw(
-            ArgumentError(
-                "krylov_cbe_forward needs the per-direction CBE " *
-                "(krylov_cbe = true, krylov_cbe_batch = false)",
-            ),
-        )
-    (policy.rank_selection === :rrqr || (policy.krylov_cbe && policy.krylov_cbe_batch)) &&
+    policy.rank_selection === :rrqr &&
         symmetry_mode() === :SU2 &&
         throw(
             ArgumentError(
-                "the rank-revealing QR (rank_selection = :rrqr, krylov_cbe_batch) " *
-                "needs an abelian symmetry; SU(2) uses rank_selection = :svd",
+                "the rank-revealing QR (rank_selection = :rrqr) needs an abelian symmetry; " *
+                "SU(2) uses rank_selection = :svd",
             ),
         )
     policy.krylov_mode === :auto || return policy
@@ -450,13 +345,8 @@ expand_frame(
     fixed_width = strategy.fixed_width,
     fixed_rank = strategy.fixed_rank,
     rank_initial_width = strategy.rank_initial_width,
-    rank_floor = strategy.rank_floor,
-    tail_factor = strategy.tail_factor,
     rank_selection = strategy.rank_selection,
     holdout_width = strategy.holdout_width,
-    batch_blocks = strategy.batch_blocks,
-    cap_selection = strategy.cap_selection,
-    acceptance_factor = strategy.acceptance_factor,
 )
 
 # The shared lazily built `(skl, skr)` pair for a caller-supplied `H Theta` builder.

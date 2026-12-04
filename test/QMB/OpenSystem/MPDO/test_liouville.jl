@@ -117,9 +117,11 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "liouville_fixtures.jl"))
                 maxdim = 64,
                 # the former method named (USER 12-01: the tests opt out of the ranked default):
                 # with the ranked Krylov stage and `:rank_adaptive` (3af2bd1) this MPDO ends at trace
-                # 0.951, herm 1.5e-3, min eigenvalue -0.017 (hov12dattr2 18368348)
+                # 0.951, herm 1.5e-3, min eigenvalue -0.017 (hov12dattr2 18368348). The former
+                # `:rank_tail` (removed 2026-12-04) cut one 8-column sketch by its tail; `:fixed`
+                # keeps every direction of the same 8-column sketch.
                 krylov_rank_tol = 0.0,
-                expansion = DDQRExpansion(mode = :rank_tail),
+                expansion = DDQRExpansion(mode = :fixed, fixed_width = 8, fixed_rank = 8),
             )
         end
         c = mpdo_checks(rho, ls)

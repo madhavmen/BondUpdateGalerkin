@@ -29,8 +29,8 @@ sz_profile(psi) = real.(magnetisation(copy(psi))) ./ real(overlap(psi, psi))
 "The budget status of a step's info, as the fixture script records it."
 step_status(info) = hasproperty(info, :ledger) ? String(budget_status(info.ledger)) : nothing
 
-# The engine defaults the fixtures were made with, before the XX defaults (`:rank_tail` DD with an
-# 8-column sketch, `:auto` Lanczos, the per-bond 1.2 d D_b cap) replaced them: the frozen runs are
+# The engine defaults the fixtures were made with, before the later defaults (a ranked DD
+# selection, `:auto` Lanczos, the per-bond 1.2 d D_b cap) replaced them: the frozen runs are
 # a regression of THIS method, so it is named explicitly.
 const FROZEN_DEFAULTS = (
     expansion = DDQRExpansion(mode = :adaptive, fixed_width = 0, krylov_mode = :arnoldi),

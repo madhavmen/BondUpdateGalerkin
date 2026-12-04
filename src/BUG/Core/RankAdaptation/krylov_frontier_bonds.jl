@@ -47,41 +47,6 @@ function _frame_onto_right(left, carry, right_isometry)
 end
 
 """
-    _frame_between(grown, direction, opposite, side) -> BondFrame
-
-The two-site block of a one-site Krylov `direction` with BOTH isometries prescribed: `grown` (the
-frame grown so far, on `side`) and `opposite` (the state CBE's fixed frame on the other side,
-whose bond leg `direction` already carries). Both are isometries, so the centre is the projection
-of `direction` onto `grown` and no SVD is taken; `_frame_onto_left`/`_frame_onto_right` would SVD
-`opposite` with the tags `bond_frame` gave it and contract the result with itself.
-Left: `direction` is `(link_l, site_l, bond_v)`, `opposite` is `V0 = (bond_v, site_r, link_r)`.
-Right: `direction` is `(bond_u, site_r, link_r)`, `opposite` is `U0 = (link_l, site_l, bond_u)`.
-"""
-function _frame_between(grown, direction, opposite, side::Symbol)
-    if side === :left
-        centre = TLArray(contract(grown', (1, 2), direction, (1, 2)))
-        left_isometry, right_isometry, old_rank = grown, opposite, leg_dim(grown, 3)
-        mid_tensor, mid_leg = direction, 3
-    else
-        centre = TLArray(contract(direction, (2, 3), grown', (2, 3)))
-        left_isometry, right_isometry, old_rank = opposite, grown, leg_dim(grown, 1)
-        mid_tensor, mid_leg = opposite, 3
-    end
-    return BondFrame(
-        left_isometry,
-        centre,
-        right_isometry,
-        Telum.inds(left_isometry)[1],
-        Telum.inds(left_isometry)[2],
-        Telum.inds(mid_tensor)[mid_leg],
-        Telum.inds(right_isometry)[2],
-        Telum.inds(right_isometry)[3],
-        old_rank,
-        copy(Telum.spaces(mid_tensor)[mid_leg]),
-    )
-end
-
-"""
 `||(I - U0 U0') X||` for `U0 = left_isometry` and a two-site
 `X = two_site = (link_l, site_l, site_r, link_r)`.
 """

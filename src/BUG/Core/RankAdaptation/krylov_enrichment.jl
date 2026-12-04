@@ -36,7 +36,7 @@ const _KRY_SKEW_TOL = 1e-12
 const _RESIDUAL_MAX_PANELS = 4096
 
 """
-    _kry_weight(Hm, krylov_step, tau; state_seed = true, propagated = false) -> Float64
+    _kry_weight(Hm, krylov_step, tau; state_seed = true) -> Float64
 
 The weight the newest Krylov vector `v_{k+1}` carries in `exp(tau*H) v_1`, from the Arnoldi
 Hessenberg `Hm` after `k = krylov_step` steps, and so the closure test: below the allowance, no
@@ -54,37 +54,18 @@ decayed state, not to the start norm. A closure frontier is not the state: it de
 shifted generator, so dividing by its own growth would inflate its directions by `e^{dbeta h11}`.
 
 The integral is [`_residual_integral`](@ref)'s.
-
-`propagated = true` (`krylov_weight = :propagated`; `Hm` must hold `H_{k+1}`, the next step's
-diagonal and column included): the error is `tau beta_k int_0^1 exp((1-s) tau A) v_{k+1} f(s) ds`,
-and the propagation `||exp((1-s) tau A) v_{k+1}||` that the bound above takes as 1 is estimated by
-`||exp((1-s) tau H_{k+1}) e_{k+1}||`, capped at 1. A skew-Hermitian `tau H_{k+1}` keeps the bound
-1. An estimate, not a bound, and an optimistic one on stiff dissipative steps: `K_{k+1}` misses the
-slow modes `v_{k+1}` carries, so its Galerkin propagation decays too fast. On a dense 1D heat
-Laplacian (`test_krylov_weights.jl`, `||tau A|| = 80..2000`) it falls 1.2-80x below the true error,
-while the true propagation factor would give 1.0-1.1x of it. Hence `:unit` stays the default.
 """
 function _kry_weight(
     Hm::Matrix{ComplexF64},
     krylov_step::Int,
     tau::ComplexF64;
     state_seed::Bool = true,
-    propagated::Bool = false,
 )
     beta = abs(Hm[krylov_step+1, krylov_step])
     beta == 0 && return 0.0
-    # `propagated`: the defect direction v_{k+1} is carried by tau H_{k+1}, which needs its
-    # diagonal (the next step's); a unitary propagator keeps the exact bound 1
-    next_generator = propagated ? tau .* Hm[1:(krylov_step+1), 1:(krylov_step+1)] : nothing
-    next_generator !== nothing && _is_skew(next_generator) && (next_generator = nothing)
     # |f(s)| is the last entry of exp(s tau H_k) e_1; the defect it leaves carries beta_k
-    return beta * _residual_integral(
-        krylov_step,
-        Hm[1:krylov_step, 1:krylov_step],
-        tau;
-        state_seed = state_seed,
-        propagation_generator = next_generator,
-    )
+    return beta *
+           _residual_integral(krylov_step, Hm[1:krylov_step, 1:krylov_step], tau; state_seed)
 end
 
 """
@@ -160,42 +141,12 @@ _is_skew(generator::AbstractMatrix) =
     norm(generator + generator') <= _KRY_SKEW_TOL * norm(generator)
 
 """
-    _log_propagation(shifted, sigma, spacing, intervals) -> Vector{Float64}
-
-`min(0, log ||exp(t (shifted + sigma)) e_last||)` at `t = j spacing`, `j = 0..intervals`: the
-Krylov estimate of how a defect along the newest basis vector `e_last` is carried over time `t`,
-never above the unit bound. `shifted` has its spectrum's largest real part `sigma` removed, so
-nothing overflows; the log adds `t sigma` back.
-"""
-function _log_propagation(shifted::AbstractMatrix, sigma::Real, spacing::Float64, intervals::Int)
-    propagator = exp(spacing .* shifted)
-    column = zeros(ComplexF64, size(shifted, 1))
-    column[end] = 1
-    next_column = similar(column)
-    log_norms = Vector{Float64}(undef, intervals + 1)
-    for node = 0:intervals
-        if node > 0
-            mul!(next_column, propagator, column)
-            column, next_column = next_column, column
-        end
-        magnitude = norm(column)
-        log_norms[node+1] =
-            magnitude == 0 ? -Inf : min(0.0, log(magnitude) + node * spacing * sigma)
-    end
-    return log_norms
-end
-# currently exporing different stopping critera for krylov step
-"""
-    _residual_integral(entry, operator, tau; state_seed = true,
-                       propagation_generator = nothing) -> Float64
+    _residual_integral(entry, operator, tau; state_seed = true) -> Float64
 
 `|tau| int_0^1 |[exp(s M) e_1]_entry| ds` for `M = tau operator` (`operator` a projected operator),
 in the normalisations of [`_kry_weight`](@ref): absolute for a unitary propagator and for a closure
 frontier, relative to the state's own growth `||exp(M) e_1||` for the state's seed. The column
 `exp(s M) e_1` is sampled by [`_entry_magnitudes`](@ref).
-`propagation_generator = M_next` multiplies the integrand by the estimate
-`min(1, ||exp((1-s) M_next) e_last||)` ([`_log_propagation`](@ref)) of how the defect born at `s`
-is carried to the step's end.
 
 Composite Simpson on an even number of intervals with `||M - sigma||_1 / intervals <= 1/4`, so the
 phase is resolved; `sigma` is the largest real part of `M`'s spectrum (0 when unitary), the
@@ -207,7 +158,6 @@ function _residual_integral(
     operator::AbstractMatrix,
     tau::ComplexF64;
     state_seed::Bool = true,
-    propagation_generator::Union{Nothing,AbstractMatrix} = nothing,
 )
     generator = tau .* operator
     unitary = _is_skew(generator)
@@ -220,20 +170,6 @@ function _residual_integral(
         maximum(real, tau .* spectrum.values)
     shifted = generator - sigma * I
     intervals = 2 * clamp(ceil(Int, 2 * opnorm(shifted, 1)), 8, _RESIDUAL_MAX_PANELS)
-    # `propagation_generator` (`krylov_weight = :propagated`): the defect born at `s` is carried
-    # to the end of the step by the Krylov estimate ||exp((1 - s) M_next) e_last|| (at most 1)
-    # instead of by the bound 1; the panels then resolve both generators
-    log_propagation = nothing
-    if propagation_generator !== nothing
-        next_sigma = maximum(real, eigvals(propagation_generator))
-        next_shifted = propagation_generator - next_sigma * I
-        intervals = max(
-            intervals,
-            2 * clamp(ceil(Int, 2 * opnorm(next_shifted, 1)), 8, _RESIDUAL_MAX_PANELS),
-        )
-        log_propagation =
-            _log_propagation(next_shifted, next_sigma, 1.0 / intervals, intervals)
-    end
     spacing = 1.0 / intervals
     magnitudes, final_norm =
         _entry_magnitudes(spectrum, shifted, sigma, tau, spacing, intervals, entry)
@@ -245,8 +181,6 @@ function _residual_integral(
         log_terms[node+1] =
             magnitude == 0 ? -Inf :
             log(simpson_weight * spacing / 3 * magnitude) + node * spacing * sigma
-        # carried over the remaining time 1 - s
-        log_propagation === nothing || (log_terms[node+1] += log_propagation[intervals-node+1])
     end
     peak = maximum(log_terms)
     peak == -Inf && return 0.0
@@ -386,7 +320,8 @@ end
 
 """
     _krylov_enrich(seed, applyH, start_frame, side, tau, alloc; workcap = 0,
-                   maxdepth = _KRY_MAXDEPTH, amp = 1.0, state_seed = true)
+                   maxdepth = _KRY_MAXDEPTH, amp = 1.0, state_seed = true,
+                   recurrence = :arnoldi, fixed_depth = 0)
         -> (frame, stats)
 
 Grow the frame `start_frame` by the Krylov directions of `applyH` from `seed` that the step needs.
@@ -399,34 +334,11 @@ weights, the last vector the active frontier.
 
 `alloc.krylov_rank > 0` ranks instead of appending in chain order: every direction above the
 allowance is only collected while the chain runs (the closure test is unchanged), and
-[`_append_ranked`](@ref) keeps the top ones within `alloc.krylov_rank` at the end.
+[`_append_ranked`](@ref) keeps the top ones within `alloc.krylov_rank` at the end; the frame is
+not grown inside the chain, so the candidates are already outside it.
 
-`expand_direction(frame, lifted) -> (frame, n_added)`, when given, is the bond's CBE run on one
-Krylov direction (`expands_krylov_directions`). It is called for every scored direction (`v_2`
-on; the seed is the state, whose CBE the bond already ran) whose weight exceeds `alloc.krylov`. `lifted = weight * ||seed|| * v_k` is the direction at its
-size in the step, so the CBE's residual test reads it on the state's own scale. The chain's
-operator is not touched: the CBE grows only the frame, never the opposite isometry the one-site
-operator was built on, so the Lanczos and Arnoldi recurrences stay exact.
-
-`rebase`, when given, feeds the CBE forward (`forwards_krylov_directions`): each CBE also grows
-the opposite isometry by its partner, and before the next Krylov step the chain's vectors are
-embedded in the grown bond space and its operator rebuilt there ([`_arnoldi_chain`](@ref), which
-then always runs). So the next direction comes from the space the last CBE found.
-
-With the ranked rule and `expand_direction` together, the CBE grows the frame inside the chain and
-the ranked rule only collects; at the end every candidate is projected out of the frame the CBE
-grew (a candidate measured before a later CBE may overlap its directions), and the ranked
-selection appends to that frame. Without a CBE the frame stays `start_frame` and the candidates
-are already outside it.
-
-`candidate_rule = :trajectory` (`DDQRExpansion(krylov_candidates)`; ranked stages of the state's
-own chains, `state_seed = true`) runs the same chain with the same stop and Tests C/D, but offers
-the ranked selection the principal directions of the local solution it converged to
-([`_trajectory_candidates`](@ref)), projected out of the final frame and kept above the
-allowance, instead of its vectors. `frontier_candidate_rule` (`krylov_frontier_candidates`) makes
-the same choice for a closure frontier's chain (`state_seed = false`): the frontier's local
-evolution over the step, in the absolute normalisation of its weights. `:chain` is bitwise the
-rule above.
+`recurrence` and `fixed_depth` are passed to [`_krylov_basis`](@ref): the chain stops at the
+residual tolerance, or after `fixed_depth > 0` directions, whichever comes first.
 """
 function _krylov_enrich(
     seed,
@@ -441,42 +353,26 @@ function _krylov_enrich(
     state_seed::Bool = true,
     recurrence::Symbol = :arnoldi,
     fixed_depth::Int = 0,
-    expand_direction = nothing,
-    rebase = nothing,
-    weight_rule::Symbol = :unit,
-    candidate_rule::Symbol = :chain,
-    frontier_candidate_rule::Symbol = :chain,
-    periodic_reorth::Bool = true,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
-    for rule in (candidate_rule, frontier_candidate_rule)
-        rule in KRYLOV_CANDIDATES ||
-            throw(ArgumentError("unknown local Krylov candidates: $rule"))
-    end
     perp = side === :left ? perp_component : perp_component_right
     fl = side === :left ? 3 : 1
     allow = alloc.krylov
     ranked = alloc.krylov_rank > 0
-    # a ranked stage takes the trajectory's directions after the chain: the state's chains by
-    # `candidate_rule`, a closure frontier's (`state_seed = false`) by `frontier_candidate_rule`
-    trajectory =
-        ranked && (state_seed ? candidate_rule : frontier_candidate_rule) === :trajectory
     # the ranked rule's collected residuals, and how many came from Test D directions
     candidates, n_test_d_candidates = Any[], 0
     frame = start_frame
     eta_c, eta_d, added, added_d = 0.0, 0.0, 0, 0
-    # the directions the per-direction CBE appended, and how many directions it was run on
-    added_cbe, cbe_calls = 0, 0
-    seed_norm = norm(seed)
-    # Tests C/D on one direction, growing `frame` in place; false = capped.
-    function test_direction(direction, weight, first::Bool)
+    # Tests C/D on one direction, growing `frame` in place; false = capped. The chain never
+    # scores its seed (the state, whose CBE the bond already ran): `first` is v_2.
+    function score(direction, weight, first::Bool)
         residual = TLArray(perp(frame, direction))
         eta = weight * norm(residual)
         first ? (eta_c = eta) : (eta_d = max(eta_d, eta))
         eta > allow || return true
         if ranked
-            # only the in-chain CBE grows `frame` here; the ranking happens after the chain
-            trajectory || push!(candidates, TLArray(weight * residual))
+            # the ranking happens after the chain
+            push!(candidates, TLArray(weight * residual))
             first || (n_test_d_candidates += 1)
             return true
         end
@@ -490,19 +386,6 @@ function _krylov_enrich(
         first || (added_d += nadd)
         return fits
     end
-    # Test C/D, then (krylov_cbe) the CBE of the direction's own two-site action. The chain never
-    # scores its seed (the state, whose CBE the bond already ran): `first` is v_2.
-    function score(direction, weight, first::Bool)
-        fits = test_direction(direction, weight, first)
-        if fits && expand_direction !== nothing && weight > allow
-            frame, n_cbe = expand_direction(frame, TLArray((weight * seed_norm) * direction))
-            added += n_cbe
-            first || (added_d += n_cbe)
-            added_cbe += n_cbe
-            cbe_calls += 1
-        end
-        return fits
-    end
     kb = _krylov_basis(
         seed,
         applyH,
@@ -514,34 +397,11 @@ function _krylov_enrich(
         state_seed = state_seed,
         recurrence = recurrence,
         fixed_depth = fixed_depth,
-        rebase = rebase,
-        weight_rule = weight_rule,
-        periodic_reorth = periodic_reorth,
     )
     capped = kb.capped
-    # the trajectory's directions lie in the chain's span, not outside the frame: projected below
-    trajectory && (
-        candidates = _trajectory_candidates(
-            kb.basis,
-            kb.hessenberg,
-            _unit_time(tau),
-            amp,
-            allow;
-            state_seed = state_seed,
-        )
-    )
-    # increase the frame with augmented state
     if ranked
-        # Measured against the frame the in-chain CBE grew, not the frame each candidate saw.
-        pool =
-            frame === start_frame && !trajectory ? candidates :
-            [TLArray(perp(frame, candidate)) for candidate in candidates]
-        # a trajectory direction joins only through its part outside the frame, and only above
-        # the allowance -- the chain's per-direction rule (`eta > allow`); a frame that already
-        # spans the local space leaves none
-        trajectory && filter!(residual -> norm(residual) > allow, pool)
-        frame, ranked_added, fits = _append_ranked(frame, pool, side, alloc.krylov_rank, workcap)
-        # `added` and `added_d` hold only the in-chain CBE's directions so far
+        frame, ranked_added, fits =
+            _append_ranked(frame, candidates, side, alloc.krylov_rank, workcap)
         added += ranked_added
         n_test_d_candidates > 0 && (added_d += ranked_added)
         capped |= !fits
@@ -558,8 +418,6 @@ function _krylov_enrich(
             met = kb.closed && !capped,
             basis = kb.basis,
             weights = kb.weights,
-            added_cbe = added_cbe,
-            cbe_calls = cbe_calls,
         ),
     )
 end

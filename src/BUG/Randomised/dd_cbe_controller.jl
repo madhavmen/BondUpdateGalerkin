@@ -13,23 +13,15 @@ const _DD_HOLDOUT = 4
 # this is a hand set value. A smaller holdout is also fine.
 
 """
-The accepted `cap_selection` values: `:storage` trims a capped block to its first sectors in
-storage order; `:ranked` keeps its strongest directions by the rank pick of `rank_selection`
-([`_ranked_bases`](@ref); this was `:svd` while the pick was always an SVD).
-"""
-const CAP_SELECTIONS = (:storage, :ranked)
-
-_check_cap_selection(cap_selection::Symbol) =
-    cap_selection in CAP_SELECTIONS ||
-    throw(ArgumentError("cap_selection must be :storage or :ranked, got $cap_selection"))
-"""
     _dd_controller(frame, side, draw, sketch, project, initial_width, wcap, ncap, alloc, ledger;
                    kc, holdout_width, audit, holdout, trace) -> (dd_basis, status)
 
 Grows the DD basis `dd_basis` of one side block by block until an independent holdout says the
 rest of `G = P^D X P^D` fits this side's share `alloc.sample`. Each probe block is streamed through
 the MPO once and its action cached; a failed check draws a fresh holdout before promoting the old
-one. The first block has `initial_width` columns; each holdout has `holdout_width` columns.
+one. The first block has `initial_width` columns; each holdout has `holdout_width` columns. A
+block that would carry the basis past `ncap` keeps its first sectors in storage order
+(`_trim_total`).
 
 Statuses: `:met`; `:work_limited` (`wcap` or `ncap` reached); `:basis_limited` (a pass added no
 direction); `:empty` (no discarded space). Every continuing pass adds a direction, so the loop ends.
@@ -47,17 +39,10 @@ function _dd_controller(
     ledger::Union{Nothing,AdaptiveLedger};
     kc::KernelCounters = KernelCounters(),
     holdout_width::Int = _DD_HOLDOUT,
-    batch_blocks::Int = 1,
-    cap_selection::Symbol = :storage,
-    rank_selection::Symbol = :auto,
     audit::Bool = false,
     holdout = width -> draw(width, nothing),
     trace::Union{Nothing,Vector} = nothing,
-    acceptance_factor::Float64 = 1.0,
 )
-    0 < acceptance_factor <= 1 || throw(ArgumentError("acceptance_factor must lie in (0,1]"))
-    1 <= batch_blocks <= 8 || throw(ArgumentError("batch_blocks must lie in 1:8"))
-    _check_cap_selection(cap_selection)
     left = side === :left
     # `fl` is the frame's new (growing) leg, `wleg` the probe-width leg of a sketch block.
     fl, wleg = left ? (3, 1) : (1, 3)
@@ -77,19 +62,7 @@ function _dd_controller(
         room = ncap - current
         room <= 0 && return 0
         if leg_dim(new_basis, fl) > room
-            if cap_selection === :ranked
-                # The rank pick (`_ranked_bases`: the rank-revealing QR, the SVD with
-                # `rank_selection = :svd`) of the THIN double-discarded sketch, not of
-                # the full two-site tensor. On a tight cap, choose the globally
-                # strongest sampled directions across U(1) sectors, rather than the
-                # first sectors in storage order. Both keep the charge blocks.
-                off = TLArray(
-                    left ? perp_component(aug, sketched) : perp_component_right(aug, sketched),
-                )
-                new_basis = _ranked_bases(aug, off, side, rank_selection, kc)(room)
-            else
-                new_basis = _trim_total(new_basis, fl, room)
-            end
+            new_basis = _trim_total(new_basis, fl, room)
             new_basis === nothing && return 0
         end
         new_basis = TLArray(setitag(new_basis, fl, tags))
@@ -119,14 +92,7 @@ function _dd_controller(
         dd_basis !== nothing &&
         any(((charge, _),) -> sector_dim(frame, fl, charge) == 0, Telum.spaces(dd_basis)[fl])
 
-    # Rank-cap selection needs OVERSAMPLING: otherwise a cap of one new bond
-    # direction gives a single QR vector and the ranking never sees the
-    # competing charge sectors. Keep only a tiny <=4-column extra pool, drawn
-    # through the same matrix-free MPO streaming path.
-    width =
-        cap_selection === :ranked ?
-        clamp(max(initial_width, ncap + min(4, ncap)), 1, max(wcap, 1)) :
-        clamp(initial_width, 1, max(min(wcap, ncap), 1))
+    width = clamp(initial_width, 1, max(min(wcap, ncap), 1))
     last = draw(width, nothing)
     last === nothing && return (nothing, :empty)
     direction_count += absorb!(stream(last, :n_probes))
@@ -139,7 +105,7 @@ function _dd_controller(
         ind = indicator(alloc, est)
         trace === nothing ||
             push!(trace, (direction_count, ind, indicator(alloc, resid(first_check)[1])))
-        ok = ind <= acceptance_factor * alloc.sample
+        ok = ind <= alloc.sample
         # A pass close to the line (or into a new sector) is confirmed on a twice wider holdout.
         if ok && !escalated && (audit || ind > alloc.sample / 2 || newsector())
             escalated = true
@@ -160,39 +126,21 @@ function _dd_controller(
         end
         nt = _target_sectors!(boost, per, check[1], wleg, alloc)
         ledger === nothing || (ledger.n_targeted += nt)
-        if batch_blocks == 1
-            # Keep the legacy sequential stream ordering as an A/B control.
-            next_check = fresh(holdout_width)
-            added = absorb!(check[2])
-            nt == 0 && (width = min(2 * width, wcap))
-            # Once ncap is reached there is no reason to stream another block.
-            remaining = ncap - (dd_basis === nothing ? 0 : leg_dim(dd_basis, fl))
-            if remaining > 0
-                blk = draw(min(width, max(remaining + 2, 1)), isempty(boost) ? nothing : boost)
-                if blk !== nothing
-                    last = blk
-                    added += absorb!(stream(blk, :n_probes))
-                end
-            end
-            check = next_check
-        else
-            # Batched block discovery: reuse the failed holdout as a discovery
-            # sketch, then grow charge-targeted QR directions for <=batch_blocks
-            # independent blocks before paying for the NEXT holdout.
-            # The validation probes are NEVER used for the candidate basis
-            # they validate: a new holdout is drawn only after the batch ends.
-            added = absorb!(check[2])
-            for _ = 1:batch_blocks
-                remaining = ncap - (dd_basis === nothing ? 0 : leg_dim(dd_basis, fl))
-                remaining <= 0 && break
-                nt == 0 && (width = min(2 * width, wcap))
-                blk = draw(min(width, max(remaining + 2, 1)), isempty(boost) ? nothing : boost)
-                blk === nothing && break
+        # The next holdout is drawn before the failed one joins the basis, so a holdout never
+        # validates a basis built from its own columns.
+        next_check = fresh(holdout_width)
+        added = absorb!(check[2])
+        nt == 0 && (width = min(2 * width, wcap))
+        # Once ncap is reached there is no reason to stream another block.
+        remaining = ncap - (dd_basis === nothing ? 0 : leg_dim(dd_basis, fl))
+        if remaining > 0
+            blk = draw(min(width, max(remaining + 2, 1)), isempty(boost) ? nothing : boost)
+            if blk !== nothing
                 last = blk
                 added += absorb!(stream(blk, :n_probes))
             end
-            check = fresh(holdout_width)
         end
+        check = next_check
         direction_count += added
         if added == 0
             ledger === nothing ||

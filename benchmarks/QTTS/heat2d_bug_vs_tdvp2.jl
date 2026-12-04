@@ -40,10 +40,9 @@
 #      ("1e-4,1e-3,1e-2"), HD_BUG_H (0.1), HD_ARMS ("bug1,bug2,tdvp2"), HD_TDVP_HS
 #      ("0.1,0.05,0.025,0.0125,0.00625"), HD_MAXDIM (128), HD_TOLB (1e-6), HD_TOLT (1e-8), HD_RSVD
 #      ("rank_adaptive"), HD_KRYLOV ("lanczos"), HD_KRYLOV_RANK_RATIO (1.0; 0 = sequential Krylov
-#      selection), HD_KRYLOV_WEIGHT ("unit"; "propagated" = the experimental local stopping
-#      weight), HD_KRYLOV_CANDIDATES ("chain"; "trajectory" = the experimental ranked candidates),
-#      HD_KRYLOV_FRONTIER_CANDIDATES (the same for the closure frontiers' chains), HD_ACCEPT (1.0), HD_HOLDOUT (4), HD_TAIL (0.10) (as
-#      GD_*), HD_CAPSEL ("storage"), HD_CEIL ("" = engine default 1.2), HD_TDVP_KRYLOV_TOL
+#      selection), HD_KRYLOV_DEPTH (0 = the residual stop only; N = stop at the tolerance or
+#      after N vectors), HD_HOLDOUT (4), HD_FIXED_WIDTH (8) and HD_FIXED_RANK (4) (the oversampling
+#      and retention of HD_RSVD=fixed), HD_CEIL ("" = engine default 1.2), HD_TDVP_KRYLOV_TOL
 #      (1e-12, TDVP2's local exponential tolerance), HD_TDVP_TOLT (= HD_TOLT, TDVP2's per-cut
 #      truncation), HD_FACTORIZATION ("auto" = the rank-revealing QR; "svd" = the former SVD step,
 #      `cbe_bug_step!(factorization)`), HD_TOL_SCALING ("order"; "fixed" = HD_TOLB / HD_TOLT at
@@ -116,50 +115,26 @@ const TOL_TRUNC = env_float("HD_TOLT", 1e-8)
 # ranked adaptive residual Krylov): `mode = :rank_adaptive`, and the Krylov directions ranked at
 # `krylov_rank_tol = HD_KRYLOV_RANK_RATIO * tol_basis` in the step's own units (the step-scaled
 # `tol_basis` of `qtt_step_tolerance`, as `qtt_bug_step!` scales it). HD_KRYLOV_RANK_RATIO=0 selects
-# sequentially; HD_RSVD=adaptive is the holdout-certified controller of the 11-16 runs.
+# sequentially; HD_RSVD=adaptive is the holdout-certified controller of the 11-16 runs, and
+# HD_RSVD=fixed the fixed sketch (HD_FIXED_WIDTH columns, HD_FIXED_RANK kept, no holdout).
 const RSVD_MODE = Symbol(env_string("HD_RSVD", "rank_adaptive"))
 const KRYLOV_MODE = Symbol(env_string("HD_KRYLOV", "lanczos"))
 const KRYLOV_RANK_RATIO = env_float("HD_KRYLOV_RANK_RATIO", 1.0)
-# The local Krylov stopping weight (`DDQRExpansion(krylov_weight)`): "unit" (the engine default) or
-# the experimental "propagated" estimate.
-const KRYLOV_WEIGHT = Symbol(env_string("HD_KRYLOV_WEIGHT", "unit"))
-# What the ranked local Krylov stage ranks (`DDQRExpansion(krylov_candidates)`): "chain" (the
-# engine default, the chain's vectors) or the experimental "trajectory" (the principal directions
-# of the local solution the chain converged to).
-const KRYLOV_CANDIDATES = Symbol(env_string("HD_KRYLOV_CANDIDATES", "chain"))
-# The same for the order-p closure frontiers' chains (`DDQRExpansion(krylov_frontier_candidates)`).
-const KRYLOV_FRONTIER_CANDIDATES = Symbol(env_string("HD_KRYLOV_FRONTIER_CANDIDATES", "chain"))
-# HD_LANCZOS_PERIODIC=1: the Lanczos chains also reorthogonalise every other vector past depth 20, on
-# top of the partial reorthogonalisation (`DDQRExpansion(lanczos_periodic_reorth)`); unset = the
-# engine default (off since USER 12-02).
-const LANCZOS_PERIODIC_REORTH =
-    env_int("HD_LANCZOS_PERIODIC", DDQRExpansion().lanczos_periodic_reorth ? 1 : 0) == 1
-# the selection's acceptance as a share of the bond's sample allowance (DDQRExpansion's defaults)
 const EXPANSION = DDQRExpansion(;
     mode = RSVD_MODE,
     krylov_mode = KRYLOV_MODE,
-    krylov_weight = KRYLOV_WEIGHT,
-    krylov_candidates = KRYLOV_CANDIDATES,
-    krylov_frontier_candidates = KRYLOV_FRONTIER_CANDIDATES,
-    lanczos_periodic_reorth = LANCZOS_PERIODIC_REORTH,
-    acceptance_factor = env_float("HD_ACCEPT", 1.0),
+    krylov_fixed_depth = env_int("HD_KRYLOV_DEPTH", 0),
     holdout_width = env_int("HD_HOLDOUT", 4),
-    tail_factor = env_float("HD_TAIL", 0.10),
-    cap_selection = Symbol(env_string("HD_CAPSEL", "storage")),
+    fixed_width = env_int("HD_FIXED_WIDTH", 8),
+    fixed_rank = env_int("HD_FIXED_RANK", 4),
 )
 """
-The BUG arms' `krylov` column: the local recurrence, then the stopping weight and the candidates
-only where they leave the engine defaults, so a default table is unchanged.
+The BUG arms' `krylov` column: the local recurrence, then its depth cap where one is set, so a
+default table is unchanged.
 """
 function krylov_label()
-    parts = [String(KRYLOV_MODE)]
-    EXPANSION.krylov_weight === :unit || push!(parts, String(EXPANSION.krylov_weight))
-    EXPANSION.krylov_candidates === :chain || push!(parts, String(EXPANSION.krylov_candidates))
-    EXPANSION.krylov_frontier_candidates === :chain ||
-        push!(parts, "frontier-$(EXPANSION.krylov_frontier_candidates)")
-    EXPANSION.lanczos_periodic_reorth == DDQRExpansion().lanczos_periodic_reorth ||
-        push!(parts, EXPANSION.lanczos_periodic_reorth ? "periodic-reorth" : "partial-reorth")
-    return join(parts, "/")
+    depth = EXPANSION.krylov_fixed_depth
+    return depth > 0 ? "$(KRYLOV_MODE)/depth$(depth)" : String(KRYLOV_MODE)
 end
 # `cbe_bug_step!`'s `bond_ceiling_factor` ("" = the engine default 1.2): each bond's frame may grow to
 # this multiple of its rank. The expansion and the order-p closure frontiers share that room.
@@ -442,14 +417,9 @@ println(
     join([arm.label for arm in ARMS], ", "),
     RUN_TDVP ?
     ", TDVP2 steps $TDVP_STEPS (tol_krylov $TDVP_KRYLOV_TOL, tol_trunc $TDVP_TOL_TRUNC)" : "",
-    ", BUG expansion rsvd $RSVD_MODE / local Krylov $KRYLOV_MODE (weight ",
-    "$(EXPANSION.krylov_weight), candidates $(EXPANSION.krylov_candidates), frontier candidates ",
-    "$(EXPANSION.krylov_frontier_candidates)",
-    EXPANSION.lanczos_periodic_reorth ? "" : ", partial reorthogonalisation only",
-    ") ranked at ",
-    "$(KRYLOV_RANK_RATIO) x tol_basis (acceptance ",
-    "$(EXPANSION.acceptance_factor), holdout $(EXPANSION.holdout_width), tail ",
-    "$(EXPANSION.tail_factor), cap selection $(EXPANSION.cap_selection), ceiling factor ",
+    ", BUG expansion rsvd $RSVD_MODE / local Krylov $(krylov_label()) ranked at ",
+    "$(KRYLOV_RANK_RATIO) x tol_basis (holdout $(EXPANSION.holdout_width), fixed width ",
+    "$(EXPANSION.fixed_width) rank $(EXPANSION.fixed_rank), ceiling factor ",
     "$(something(CEILING_FACTOR, "default"))), factorization $FACTORIZATION, tolerance scaling ",
     "$TOL_SCALING",
 )

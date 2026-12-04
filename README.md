@@ -64,12 +64,12 @@ The defaults are the settings every benchmark since 2026-11-28 runs (U(1) XX dom
 
 | setting | default | alternative |
 |---|---|---|
-| bond expansion | `DDQRExpansion(mode = :rank_adaptive)`: the randomised SVD of the double-discarded complement, ranked by one rank-revealing QR per sector (`rank_selection = :auto`; SVD under SU(2)), the smallest rank an independent holdout sketch accepts | `mode = :rank_tail` (one 8-column sketch, its own tail, no holdout: the XX default until 2026-11-30), `:adaptive`, `:rank_fast`, `:fixed`; `rank_selection = :svd` (every rank pick by SVD) |
-| local Krylov stage | the residual-weighted adaptive chain (`krylov_mode = :auto`: Lanczos on a Hermitian step, Arnoldi with `hermitian = false`), its directions ranked by step weight and kept to `krylov_rank_tol = tol_basis` (`nothing`) | `krylov_rank_tol = 0` (appended in chain order); `:lanczos`, `:arnoldi` |
+| bond expansion | `DDQRExpansion(mode = :rank_adaptive)`: the randomised SVD of the double-discarded complement, ranked by one rank-revealing QR per sector (`rank_selection = :auto`; SVD under SU(2)), the smallest rank an independent holdout sketch accepts | `mode = :adaptive` (incremental sketches, independent holdout); `mode = :fixed` with `fixed_width` columns (oversampling) and `fixed_rank` kept (retention), no holdout; `rank_selection = :svd` (every rank pick by SVD) |
+| local Krylov stage | the residual-weighted adaptive chain (`krylov_mode = :auto`: Lanczos on a Hermitian step, Arnoldi with `hermitian = false`), its directions ranked by step weight and kept to `krylov_rank_tol = tol_basis` (`nothing`) | `krylov_rank_tol = 0` (appended in chain order); `:lanczos`, `:arnoldi`; `krylov_fixed_depth = N` (stop at the tolerance or after `N` vectors, whichever first) |
 | factorisation | `factorization = :auto`: sectorwise rank-revealing QR for every split and rank decision of the step (SVD under SU(2)) | `:svd` |
 | work ceiling | `work_ceiling_rule = :bond`, `bond_ceiling_factor = 1.2 max(1, p - 1)` at order `p` (1.2 up to order 2, 2.4 at 3, 3.6 at 4): frames up to `min(ceil(f d D_b), d*maxdim)`, of which the bond expansion may fill half the room above `D_b` | `:maxdim` (one ceiling `d*maxdim`), `:bond_strict`, `:frame_root` |
 
-`:rank_tail` has no independent certificate, so run it with `order >= 2`. Pass `hermitian = false` for every non-Hermitian generator (it selects Arnoldi in both the frames
+`:fixed` has no independent certificate. Pass `hermitian = false` for every non-Hermitian generator (it selects Arnoldi in both the frames
 and the root). The per-bond cap starves the first step from a product state on a bulk quench (a
 Neel state) and leaves a bond at `maxdim` no room; use `work_ceiling_rule = :maxdim` there.
 

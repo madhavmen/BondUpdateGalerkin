@@ -52,7 +52,7 @@ cases = [
             closure_checks = false,
             exact = false,
             outside_residual = false,
-            expansion = DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+            expansion = DDQRExpansion(holdout_width = 2),
         ),
     ),
     (
@@ -62,7 +62,7 @@ cases = [
             closure_checks = true,
             exact = false,
             outside_residual = false,
-            expansion = DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+            expansion = DDQRExpansion(holdout_width = 2),
         ),
     ),
     (
@@ -72,7 +72,7 @@ cases = [
             closure_checks = true,
             exact = false,
             outside_residual = true,
-            expansion = DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+            expansion = DDQRExpansion(holdout_width = 2),
         ),
     ),
     (
@@ -102,7 +102,7 @@ cases = [
             closure_checks = true,
             exact = false,
             outside_residual = false,
-            expansion = DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+            expansion = DDQRExpansion(holdout_width = 2),
         ),
     ),
 ]

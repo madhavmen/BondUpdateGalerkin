@@ -1,4 +1,4 @@
-# The rank-revealing QR selection of `:rank_tail` (`DDQRExpansion(rank_selection = :rrqr)`):
+# The rank-revealing QR selection of the ranked DD modes (`DDQRExpansion(rank_selection = :rrqr)`):
 #   - the default `:auto` is the rank-revealing QR, and the SVD bisection under SU(2);
 #   - `_tail_ranks`, the cross-sector tail rule, on plain pivoted-QR row weights;
 #   - on a plain matrix, the row-weight tail of a column-pivoted QR is the exact residual of its
@@ -7,10 +7,9 @@
 #     many orthonormal directions outside the frame, the residual falling with the rank and never
 #     below the SVD's;
 #   - the step: the XX chain against the dense exp(-i t H) reference (U(1) and no symmetry), the
-#     default no less accurate than the SVD (`:svd`) in every ranked mode (`:rank_tail`,
-#     `:rank_adaptive`, `:fixed`, `:adaptive` with `cap_selection = :ranked`), and the
-#     free-fermion magnetisation; an unknown selection, and the retired `cap_selection = :svd`,
-#     are refused.
+#     default no less accurate than the SVD (`:svd`) in both ranked modes (`:rank_adaptive`,
+#     `:fixed`), and the free-fermion magnetisation; an unknown selection, and the removed
+#     `:rank_tail` mode, are refused.
 # Seconds.
 
 using Test, LinearAlgebra, Random
@@ -23,7 +22,7 @@ include(joinpath(@__DIR__, "..", "..", "common", "free_fermion.jl"))
 # Squared row norms of a pivoted QR's R, the `row_weights` `_tail_ranks` reads.
 _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
 
-@testset "rank-revealing QR selection (:rank_tail, rank_selection = :rrqr)" begin
+@testset "rank-revealing QR selection (rank_selection = :rrqr)" begin
     @testset "default: the rank-revealing QR, the SVD bisection under SU(2)" begin
         @test DDQRExpansion().rank_selection === :auto
         for symmetry in (:U1, :Z2, :none)
@@ -161,38 +160,19 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
         return (norm(dense_state(state) - exact) / norm(exact), ceiling_bound)
     end
 
-    @testset "dense XX reference, symmetry $symmetry" for symmetry in (:U1, :none)
-        # `:rank_tail` named: the engine default is `:rank_adaptive` (tested below)
-        error_svd, _ = dense_error(symmetry, DDQRExpansion(mode = :rank_tail, rank_selection = :svd))
-        error_default, _ = dense_error(symmetry, DDQRExpansion(mode = :rank_tail))    # the RRQR
-        @test error_svd < 5e-4
-        @test error_default < 5e-4
-        @test error_default <= 1.25 * error_svd
-    end
-
-    # The other ranked modes, default (the rank-revealing QR) against `rank_selection = :svd`; the
-    # absolute bound only says the step works. `:adaptive` with `cap_selection = :ranked` runs on
-    # the default per-bond ceiling, which binds on this quench (the ledger reports a binding work
-    # ceiling, which the Krylov enrichment can also set).
+    # The ranked modes, default (the rank-revealing QR) against `rank_selection = :svd`; the
+    # absolute bound only says the step works.
     ranked_modes = [
-        ("rank_adaptive", (mode = :rank_adaptive,), :maxdim),
-        ("fixed", (mode = :fixed, fixed_width = 8, fixed_rank = 4), :maxdim),
-        ("adaptive_ranked_cap", (mode = :adaptive, cap_selection = :ranked), :bond),
+        ("rank_adaptive", (mode = :rank_adaptive,)),
+        ("fixed", (mode = :fixed, fixed_width = 8, fixed_rank = 4)),
     ]
-    @testset "dense XX reference, $name, symmetry $symmetry" for (name, options, ceiling) in
-                                                                 ranked_modes,
+    @testset "dense XX reference, $name, symmetry $symmetry" for (name, options) in ranked_modes,
         symmetry in (:U1, :none)
 
-        error_svd, _ = dense_error(
-            symmetry,
-            DDQRExpansion(; options..., rank_selection = :svd);
-            work_ceiling_rule = ceiling,
-        )
-        error_default, ceiling_bound =
-            dense_error(symmetry, DDQRExpansion(; options...); work_ceiling_rule = ceiling)
+        error_svd, _ = dense_error(symmetry, DDQRExpansion(; options..., rank_selection = :svd))
+        error_default, _ = dense_error(symmetry, DDQRExpansion(; options...))
         @test error_default < 5e-2
         @test error_default <= 1.25 * error_svd
-        ceiling === :bond && @test ceiling_bound
     end
 
     @testset "free-fermion magnetisation, Neel L = 12" begin
@@ -214,7 +194,7 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
                 ComplexF64(-im * time_step);
                 order = 2,
                 rng = MersenneTwister(7),
-                expansion = DDQRExpansion(mode = :rank_tail, rank_selection = :rrqr),
+                expansion = DDQRExpansion(rank_selection = :rrqr),
             )
         end
         magnetisation_error =
@@ -227,7 +207,7 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
         clear_fusion_cache!()
         for expansion in (
             DDQRExpansion(rank_selection = :lu),
-            DDQRExpansion(mode = :adaptive, cap_selection = :svd),   # renamed :ranked
+            DDQRExpansion(mode = :rank_tail),   # removed (2026-12-04)
         )
             @test_throws ArgumentError cbe_bug_step!(
                 neel_state(4),

@@ -77,25 +77,25 @@ const configs = (
     ("fixed4", DDQRExpansion(mode = :fixed, fixed_width = 8, fixed_rank = 4), NamedTuple()),
     ("adaptive4", DDQRExpansion(holdout_width = 4), NamedTuple()),
     (
-        "adaptive2conservative",
-        DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+        "adaptive2",
+        DDQRExpansion(holdout_width = 2),
         NamedTuple(),
     ),
     # Rank control is an existing BUG feature; compare its extra small-core SVD cost.
     (
         "adaptive_ranked_krylov",
-        DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+        DDQRExpansion(holdout_width = 2),
         (krylov_rank_tol = basis,),
     ),
     # This is a resource-cap ablation, not an accuracy stopping criterion.
     (
         "adaptive_bondcap",
-        DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+        DDQRExpansion(holdout_width = 2),
         (work_ceiling_rule = :bond, bond_ceiling_factor = 1.2),
     ),
     (
         "adaptive_lanczos",
-        DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6, krylov_mode = :lanczos),
+        DDQRExpansion(holdout_width = 2, krylov_mode = :lanczos),
         NamedTuple(),
     ),
     (
@@ -128,22 +128,22 @@ const configs = (
     ),
     (
         "adaptive_checked",
-        DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+        DDQRExpansion(holdout_width = 2),
         (closure_checks = true,),
     ),
     (
         "lanczos_checked",
-        DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6, krylov_mode = :lanczos),
+        DDQRExpansion(holdout_width = 2, krylov_mode = :lanczos),
         (closure_checks = true,),
     ),
     (
         "outside_checked",
-        DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+        DDQRExpansion(holdout_width = 2),
         (closure_checks = true, outside_residual = true, root_report = Ref{Any}()),
     ),
     (
         "order3_checked",
-        DDQRExpansion(holdout_width = 2, acceptance_factor = 0.6),
+        DDQRExpansion(holdout_width = 2),
         (closure_checks = true, order = 3),
     ),
 )

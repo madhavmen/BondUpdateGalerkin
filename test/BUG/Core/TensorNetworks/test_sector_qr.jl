@@ -9,9 +9,8 @@
 #   - inside a `:rrqr` scope `canonical!` keeps the state and leaves exact isometries, and
 #     `truncate_recursive!` stays within its budget against the uncut dense state (as the SVD);
 #   - the polar frame's QR form keeps a nearly orthonormal frame's columns and leg;
-#   - the trajectory coefficients' Gram is the snapshots' Gram;
-#   - `R` read from a QR's packed factors (row weights, pivots, sizes, leading rows) equals
-#     `factorization.R` bit for bit, and so do the trajectory coefficients built from it;
+#   - `R` read from a QR's packed factors (row weights, pivots, sizes) equals `factorization.R`
+#     bit for bit;
 #   - the step: an XX domain wall and a Neel quench (U(1) and none, orders 1 and 2) against the
 #     dense exp(-i t H), `:auto` (the rank-revealing QR) no less accurate than `:svd`.
 # Seconds.
@@ -29,12 +28,10 @@ import BondUpdateGalerkin.BUG:
     _tail_ranks,
     _qr_orthonormal_frame,
     _randomize_like,
-    _trajectory_coefficients_rrqr,
     _r_row_weights,
     _r_diagonal,
     _r_rows,
-    _r_columns,
-    _r_leading_rows_adjoint
+    _r_columns
 
 include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
 
@@ -206,17 +203,6 @@ isometry_defect(isometry, fl) =
         @test norm(TLArray(orthonormal - perturbed)) <= 1e-5
     end
 
-    @testset "trajectory coefficients: the Gram of the kept rows" begin
-        rng = MersenneTwister(9)
-        snapshots = randn(rng, ComplexF64, 8, 20)
-        everything = _trajectory_coefficients_rrqr(snapshots, 1.0, 0.0)
-        @test everything * everything' ≈ snapshots * snapshots' rtol = 1e-10
-        @test size(_trajectory_coefficients_rrqr(snapshots, 1.0, 1e6), 2) == 0
-        amplitude = 0.5
-        scaled = _trajectory_coefficients_rrqr(snapshots, amplitude, 0.0)
-        @test scaled * scaled' ≈ amplitude^2 * snapshots * snapshots' rtol = 1e-10
-    end
-
     # The rank rules read `R` from the packed factors instead of `factorization.R` (a fresh copy
     # per access): the same numbers to the bit, so no rank decision moves.
     @testset "R read from the packed factors equals factorization.R bit for bit" begin
@@ -230,22 +216,7 @@ isometry_defect(isometry, fl) =
             @test _r_row_weights(factorization) == vec(sum(abs2, triangle; dims = 2))
             @test _r_diagonal(factorization) == diag(triangle)
             @test (_r_rows(factorization), _r_columns(factorization)) == size(triangle)
-            for kept in (1, size(triangle, 1))
-                @test _r_leading_rows_adjoint(factorization, kept) == Matrix(triangle[1:kept, :]')
-            end
         end
-        # the trajectory coefficients against the former reading of `R`, bit for bit
-        snapshots = randn(rng, ComplexF64, 12, 2050)
-        snapshots[7:end, :] .*= 1e-11    # six strong rows: the prefilter keeps those six
-        amplitude, allowance = 0.7, 1e-8
-        factor = qr(copy(snapshots), ColumnNorm())
-        row_norms = vec(sqrt.(sum(abs2, factor.R; dims = 2)))
-        kept = something(findfirst(row_norm -> amplitude * row_norm <= allowance, row_norms), 0) - 1
-        kept < 0 && (kept = length(row_norms))
-        @test kept == 6
-        triangle = qr(Matrix(factor.R[1:kept, :]')).R
-        former = amplitude .* (Matrix(factor.Q)[:, 1:kept] * triangle')
-        @test _trajectory_coefficients_rrqr(snapshots, amplitude, allowance) == former
     end
 
     # The XX chain against the dense exp(-i t H). `:maxdim`: the default per-bond ceiling starves a

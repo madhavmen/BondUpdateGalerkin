@@ -5,6 +5,39 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Removed (USER 12-04: only the listed CBE and Krylov options remain)
+
+- The randomised CBE keeps three modes: `:rank_adaptive` (default) and `:adaptive`, both certified
+  on an independent holdout (`rank_initial_width`, `holdout_width`), and `:fixed` (`fixed_width`
+  columns of oversampling, `fixed_rank` kept); `rank_selection` (RRQR, SVD under SU(2)) stays.
+  Removed: `mode = :rank_tail` and `:rank_fast`, `tail_factor`, `rank_floor`,
+  `acceptance_factor` (the holdout now accepts at the bond's full sample share, the former
+  default 1), `batch_blocks` (sequential controller only), `cap_selection` (an over-ceiling block
+  keeps its sectors in storage order, the former default). Unknown modes are refused.
+- The local Krylov stage keeps the residual stop for Lanczos and Arnoldi (`krylov_mode`) and the
+  ranked stage (`krylov_rank_tol`). Removed: the Krylov-chain CBE family (`krylov_cbe`,
+  `krylov_cbe_batch`, `krylov_cbe_sketch`, `krylov_cbe_forward`, `krylov_partner` and its
+  `_opposite_partner`, the growing-space Arnoldi `rebase` and the ledger's `n_rebase`),
+  `krylov_candidates` / `krylov_frontier_candidates = :trajectory`, `krylov_weight = :propagated`,
+  `lanczos_periodic_reorth` (the partial reorthogonalisation alone, the former default), and
+  `cbe_bug_coupled_step`. Files removed: `krylov_trajectory.jl`, `krylov_batch_cbe.jl`,
+  `coupled_dd_krylov.jl`.
+- Every removed option was off by default, so the default step is meant to be unchanged; the full
+  suite and the frozen fixtures (`test_fixtures_b155550.jl`) check that.
+- Benchmarks: the `benchmarks/XXT5` drivers (their arms used removed options) are removed and their
+  saved results kept (`benchmarks/XXT5/README.md`: reproduce at `e512b00`); the arms of
+  `xx_matched_accuracy_higher_d.jl` that used removed options are dropped; `heat2d_bug_vs_tdvp2.jl`
+  takes `HD_KRYLOV_DEPTH`, `HD_FIXED_WIDTH`, `HD_FIXED_RANK` in place of the removed knobs.
+
+### Changed (numerical: `krylov_fixed_depth`)
+
+- `DDQRExpansion(krylov_fixed_depth = N > 0)` now stops a local chain at the residual tolerance or
+  after `N` vectors, whichever comes first (it ran exactly `N` before); a chain cut at `N` with
+  weight left still reports the tolerance unmet. `0` (default) is the residual stop alone. Tests:
+  `test_local_lanczos.jl` (a cap above the needed depth leaves the chain unchanged, one below it
+  cuts it and reports it), `test_krylov_defaults.jl` (`_krylov_stop`, a cap no chain reaches
+  bitwise the default step).
+
 ### Changed (numerical: the default Lanczos reorthogonalisation)
 
 - `DDQRExpansion(lanczos_periodic_reorth = false)` is the default (USER 12-02): a Lanczos chain keeps

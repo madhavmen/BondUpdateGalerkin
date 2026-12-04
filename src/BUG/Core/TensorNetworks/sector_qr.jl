@@ -324,21 +324,6 @@ function _r_row_weights(factorization)
 end
 
 """
-    _r_leading_rows_adjoint(factorization, rows) -> Matrix
-
-`Matrix(factorization.R[1:rows, :]')` of a LAPACK QR, built from its packed `factors` in one
-allocation.
-"""
-function _r_leading_rows_adjoint(factorization, rows::Int)
-    factors = factorization.factors
-    adjoint_rows = zeros(eltype(factors), size(factors, 2), rows)
-    for row = 1:rows, column = row:size(factors, 2)
-        adjoint_rows[column, row] = conj(factors[row, column])
-    end
-    return adjoint_rows
-end
-
-"""
     _exact_tail_ranks(factorizations, scale, allowance, cap; floor = 0.0, keep_one = false)
         -> (ranks, tail)
 

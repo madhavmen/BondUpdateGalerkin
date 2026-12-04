@@ -39,7 +39,6 @@ include("Core/RankAdaptation/truncation.jl")
 include("Core/RankAdaptation/basis_expansion.jl")
 include("Core/diagnostics.jl")
 include("Core/RankAdaptation/krylov_enrichment.jl")
-include("Core/RankAdaptation/krylov_trajectory.jl")
 include("Core/RankAdaptation/krylov_recurrence.jl")
 include("Core/RankAdaptation/krylov_lanczos.jl")
 include("Core/RankAdaptation/krylov_arnoldi.jl")
@@ -58,10 +57,8 @@ include("Randomised/cbe.jl")
 include("Randomised/dd_cbe.jl")
 include("Randomised/dd_cbe_controller.jl")
 include("Randomised/dd_cbe_expand.jl")
-include("Randomised/krylov_batch_cbe.jl")
 include("TimeEvolution/bug_step.jl")
 include("TimeEvolution/bug_step_stages.jl")
-include("TimeEvolution/coupled_dd_krylov.jl")
 include("TimeEvolution/bug_step_variants.jl")
 include("TimeEvolution/flows.jl")
 include("TimeEvolution/stage_gmres.jl")
@@ -114,7 +111,7 @@ export sector_graded_sketch, CBEExpansion
 export DDQRExpansion, dd_cbe_expand, TwoSiteSketchOp, RootOp
 export apply_two_site_sketch!, apply_one_site!, apply_root!
 # real and imaginary time (TimeEvolution, ITE)
-export cbe_bug_step!, cbe_bug_coupled_step
+export cbe_bug_step!
 export ite_step!, ite_evolve!, log_panel_steps, uniform_beta_steps, beta_grid, uniform_schedule
 export geometric_schedule
 # flows and implicit stage equations in the root space (TimeEvolution)

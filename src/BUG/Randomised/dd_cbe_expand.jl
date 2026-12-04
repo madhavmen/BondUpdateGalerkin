@@ -8,20 +8,19 @@
                   exact, rng, kc) -> CBEExpansion
 
 Grows ONE frame of `frame_pair` at bond `(bond, bond+1)`: `U0` for `side = :left` (K-sweep), `V0`
-for `:right` (L-sweep). The other frame is returned unchanged, unless `opposite_partner = true`
-grows it by the partner of the selected directions ([`_opposite_partner`](@ref)). Rank comes from
-the QR; the probe
-width from [`_dd_controller`](@ref), which widens the probe until an independent holdout of
-`holdout_width` columns finds the rest within the side's share of `tol_basis`. Without an
-allocation (`alloc === nothing`), or for the deterministic reference `exact = true` (the complete
-DD-projected probe), the numerical rank alone stops the search. Retained directions are bounded by
-the local room and the work ceiling; past the ceiling the first sectors in storage order are kept
-(`_trim_total`). `mode = :rank_tail` picks its rank by one rank-revealing QR per sector of its one
-sketch (`rank_selection = :rrqr`, [`_rrqr_tail_basis`](@ref)) or by bisecting over its SVD ranks
-(`:svd`); the default `:auto` is `:rrqr`, `:svd` under SU(2) ([`_resolve_rank_selection`](@ref)).
-Every other ranked pick follows `rank_selection` too ([`_ranked_bases`](@ref)): the candidate
-ranks of `:rank_adaptive` / `:rank_fast`, `:fixed`'s `fixed_rank` and the controller's
-`cap_selection = :ranked`.
+for `:right` (L-sweep). The other frame is returned unchanged.
+
+`mode` (`CBE_MODES`) picks the selection. `:adaptive`: rank comes from the QR, the probe width from
+[`_dd_controller`](@ref), which widens the probe until an independent holdout of `holdout_width`
+columns finds the rest within the side's share of `tol_basis`. `:rank_adaptive`: the smallest rank
+of one ranked sketch (from `rank_initial_width` columns, doubled on failure) that an independent
+holdout accepts, confirmed on a second fresh holdout. `:fixed`: `fixed_width` columns, the
+`fixed_rank` strongest directions kept, no validation. Without an allocation (`alloc === nothing`),
+or for the deterministic reference `exact = true` (the complete DD-projected probe), the numerical
+rank alone stops the search. Retained directions are bounded by the local room and the work
+ceiling; past the ceiling the first sectors in storage order are kept (`_trim_total`). Every ranked
+pick follows `rank_selection` ([`_ranked_bases`](@ref)): `:rrqr`, `:svd`, or `:auto` (`:rrqr`,
+`:svd` under SU(2), [`_resolve_rank_selection`](@ref)).
 """
 function dd_cbe_expand(
     frame_pair::BondFrame,
@@ -39,36 +38,21 @@ function dd_cbe_expand(
     kc::KernelCounters = KernelCounters(), # counter for how many time the MPO site application is performed
     version::Int = 0,
     holdout_width::Int = _DD_HOLDOUT, # oversampling
-    batch_blocks::Int = 1,
-    cap_selection::Symbol = :storage,
     audit::Bool = false,
     mode::Symbol = :adaptive,
     fixed_width::Int = 0,
     fixed_rank::Int = 0,
-    acceptance_factor::Float64 = 1.0,
     rank_initial_width::Int = 4,
-    rank_floor::Int = 0,
-    tail_factor::Float64 = 0.10,
     rank_selection::Symbol = :auto,
-    opposite_partner::Bool = false,
 )
     side in (:left, :right) || throw(ArgumentError("side must be :left or :right"))
-    mode in (:adaptive, :fixed, :rank_adaptive, :rank_fast, :rank_tail) ||
-        throw(ArgumentError("unknown DD mode: $mode"))
+    mode in CBE_MODES || throw(ArgumentError("mode must be one of $(CBE_MODES), got $mode"))
     rank_selection in RANK_SELECTIONS ||
         throw(ArgumentError("rank_selection must be :auto, :rrqr or :svd, got $rank_selection"))
     rank_initial_width >= 1 || throw(ArgumentError("rank_initial_width must be positive"))
-    rank_floor >= 0 || throw(ArgumentError("rank_floor must be nonnegative"))
-    0 < tail_factor <= 1 || throw(ArgumentError("tail_factor must lie in (0,1]"))
-    mode === :rank_tail &&
-        fixed_width < 1 &&
-        throw(ArgumentError("rank_tail requires positive fixed_width"))
-    1 <= batch_blocks <= 8 || throw(ArgumentError("batch_blocks must be in 1:8"))
-    _check_cap_selection(cap_selection)
     mode === :fixed &&
         (fixed_width < 1 || fixed_rank < 1) &&
         throw(ArgumentError("fixed mode requires positive fixed_width and fixed_rank"))
-    0 < acceptance_factor <= 1 || throw(ArgumentError("acceptance_factor must be in (0,1]"))
     left = side === :left
     left_basis, right_basis = frame_pair.U0, frame_pair.V0
     old_rank = frame_pair.old_rank
@@ -133,14 +117,10 @@ function dd_cbe_expand(
     # mandatory (otherwise rank search exploits holdout noise). This is an empirical
     # error monitor, NOT a rigorous confidence bound under repeated optional stops.
     function ranked_dd()
-        # Explicit MPO-probe ceiling for the fast policy. At large chi (500+)
-        # we never expand a single U(1) DD discovery sketch without limit.
         # A failed independently checked residual is reported as UNMET rather
         # than allowing validation cost to scale with the entire bond space.
-        maxprobe =
-            mode === :rank_fast ? min(full_opp, wcap, max(rank_initial_width, 64)) :
-            min(full_opp, max(wcap, cap + 4))
-        width = min(maxprobe, max(rank_initial_width, rank_floor + 2))
+        maxprobe = min(full_opp, max(wcap, cap + 4))
+        width = min(maxprobe, max(rank_initial_width, 2))
         width <= 0 && return (nothing, 0)
         best = nothing
         for _attempt = 1:12
@@ -152,10 +132,6 @@ function dd_cbe_expand(
             # The full discarded-space matrix is never formed. Reuse this same
             # MPO sketch for EVERY candidate DD rank during binary search.
             rmax = min(cap, width)
-            if rmax < min(rank_floor, cap) && width < maxprobe
-                width = min(maxprobe, 2 * width)
-                continue
-            end
             # Every candidate rank from one factorisation of this sketch.
             selected = _ranked_bases(frame, Y, side, rank_selection, kc)
             # Cache one independent holdout for ALL rank candidates. A minimal
@@ -175,9 +151,9 @@ function dd_cbe_expand(
                 _record_sample!(ledger, side, indicator(alloc, est), per, hc, OM, wleg, alloc)
                 return nothing
             end
-            threshold = acceptance_factor * alloc.sample
+            threshold = alloc.sample
             if test_on(nothing, HY, Ho) <= threshold
-                chosen_k = min(rank_floor, rmax)
+                chosen_k = 0
                 pick = selected(chosen_k)
             else
                 best = selected(rmax)
@@ -203,14 +179,12 @@ function dd_cbe_expand(
                         low = mid
                     end
                 end
-                chosen_k = max(high, min(rank_floor, rmax))
+                chosen_k = high
                 pick = selected(chosen_k)
             end
             # Fresh independent holdout: rank selection never sees this action.
-            # Optimized pilot: keep the independent confirmation, but use
-            # the same 2-column holdout width rather than the older 2s.
             # Charge-resolved sectors are still sampled independently.
-            Ho2 = draw(mode === :rank_fast ? holdout_width : 2 * holdout_width, nothing)
+            Ho2 = draw(2 * holdout_width, nothing)
             if Ho2 !== nothing
                 ledger === nothing || (ledger.n_holdout += leg_dim(Ho2, wleg))
                 Y2 = sketch(Ho2)
@@ -237,51 +211,10 @@ function dd_cbe_expand(
         return (best, best === nothing ? 0 : leg_dim(best, fl))
     end
 
-    # Zero extra MPO passes: choose minimum retained rank from a SINGLE
-    # thin sampled U(1)-resolved DD sketch. The training-sketch tail is NOT an
-    # independent residual certificate. In BUG order2 its physical viability
-    # must be evaluated by the checked global closure and exact-state tests.
-    function tail_dd()
-        Om = draw(min(fixed_width, full_opp), nothing)
-        Om === nothing && return (nothing, 0)
-        ledger === nothing || (ledger.n_probes += leg_dim(Om, wleg))
-        Y = TLArray(project(sketch(Om)))
-        norm(Y) <= _CBE_EPS && return (nothing, 0)
-        rmax = min(cap, leg_dim(Om, wleg))
-        # The local DD allocation already divides tol_basis over bonds and
-        # sides. Do not replace it with an arbitrary relative threshold.
-        limit = tail_factor * alloc.sample
-        # One rank-revealing (column-pivoted) QR per sector reads every rank's tail at once.
-        _resolve_rank_selection(rank_selection) === :rrqr &&
-            return _rrqr_tail_basis(frame, Y, side, limit / alloc.scale, rmax, kc)
-        # `rank_selection = :svd`: bisect over the SVD's ranks on the sketch's own tail.
-        candidate = _ranked_bases(frame, Y, side, :svd, kc)
-        metric(k) = begin
-            est, _, _ = _sample_residual(candidate(k), project, _ -> Y, _ -> Om, 1, wleg, side)
-            indicator(alloc, est)
-        end
-        metric(0) <= limit && return (nothing, 0)
-        hi = rmax
-        metric(hi) > limit && return (candidate(hi), hi)
-        lo = 0
-        while hi - lo > 1
-            k = (hi + lo) ÷ 2
-            if metric(k) <= limit
-                hi = k
-            else
-                lo = k
-            end
-        end
-        B = candidate(hi)
-        return (B, B === nothing ? 0 : leg_dim(B, fl))
-    end
-
     # With an allocation the incremental controller decides the width (it is always
     # thin); without one, or for the exact reference, the numerical-rank stop of `_range_find`
     # alone.
-    directions, direction_count = if mode === :rank_tail && alloc !== nothing && !exact
-        tail_dd()
-    elseif mode in (:rank_adaptive, :rank_fast) && alloc !== nothing && !exact
+    directions, direction_count = if mode === :rank_adaptive && alloc !== nothing && !exact
         ranked_dd()
     elseif mode === :fixed && !exact
         probe = draw(min(fixed_width, full_opp), nothing)
@@ -330,11 +263,7 @@ function dd_cbe_expand(
             ledger;
             kc = kc,
             holdout_width = holdout_width,
-            batch_blocks = batch_blocks,
-            cap_selection = cap_selection,
-            rank_selection = rank_selection,
             audit = audit,
-            acceptance_factor = acceptance_factor,
         )
         (Qc, Qc === nothing ? 0 : leg_dim(Qc, fl))
     end
@@ -355,22 +284,8 @@ function dd_cbe_expand(
     grown = TLArray(
         oplus([frame, TLArray(setitag(directions, fl, Telum.inds(frame)[fl].itags))], (fl,)),
     )
-    # The grown frame replaces its side; the other frame passes through unchanged, or grown by
-    # the selection's partner.
-    opposite =
-        opposite_partner ?
-        _opposite_partner(
-            frame_pair,
-            mpo,
-            bond,
-            lenv,
-            renv,
-            directions,
-            side,
-            ledger,
-            kc,
-            version,
-        ) : (left ? right_basis : left_basis)
+    # The grown frame replaces its side; the other frame passes through unchanged.
+    opposite = left ? right_basis : left_basis
     if left
         return CBEExpansion(
             _check_frame(grown, :left, "dd_cbe_expand U_ex"),
@@ -389,64 +304,6 @@ function dd_cbe_expand(
         0.0,
         0.0,
     )
-end
-
-"""
-    _opposite_partner(frame_pair, mpo, bond, lenv, renv, directions, side, ledger, kc, version)
-        -> the opposite frame grown by the partner of `directions`
-
-The two-sided completion of a DD-QR CBE. The selected `directions` (`Q`, orthonormal, outside the
-frame) capture `Q Q' A` of the DD block `A = (1 - U0 U0') X (1 - V0' V0)`, with `X` the two-site
-action on `U0 S0 V0`. Its partner is the other factor: on the left the rows of `Q' A`, streamed as
-`Q' X` (`_stream_right` conjugates the probe, so these are rows of `Q' X`, not of `transpose(Q) X`)
-with `V0` projected out; on the right the columns `A Q'`, streamed as `X Q'` with `U0` projected
-out. `Q` lies outside `U0` (`V0`), so that projection is the whole of `A`'s other projector. The
-two-pass QR of the selection orthonormalises it (at most as many directions as `Q`), and the
-opposite frame becomes `[V0, V_aug]` (`[U0, U_aug]`), which contains the captured block on both
-sides. One streamed two-site application as wide as `Q`, charged to `ledger.n_probes`. No random
-draw, so the step's random stream is that of the one-sided CBE.
-"""
-function _opposite_partner(
-    frame_pair::BondFrame,
-    mpo::MPO,
-    bond::Int,
-    lenv::MPOLink,
-    renv::MPOLink,
-    directions,
-    side::Symbol,
-    ledger,
-    kc::KernelCounters,
-    version::Int,
-)
-    left = side === :left
-    opposite, opposite_side, opposite_leg =
-        left ? (frame_pair.V0, :right, 1) : (frame_pair.U0, :left, 3)
-    # left: `Q` in U0's layout, rows `Q' X` (the adjoint sketch); right: `Q` in V0's layout, `X Q'`.
-    op = TwoSiteSketchOp(
-        frame_pair,
-        mpo,
-        bond,
-        lenv,
-        renv;
-        adjoint = left,
-        version = version,
-        counters = kc,
-    )
-    image = Ref{Any}(nothing)
-    apply_two_site_sketch!(image, directions, op)
-    ledger === nothing || (ledger.n_probes += leg_dim(directions, left ? 3 : 1))
-    partner, _ = _dd_select(opposite, image[], opposite_side, kc)
-    partner === nothing && return opposite
-    grown = TLArray(
-        oplus(
-            [
-                opposite,
-                TLArray(setitag(partner, opposite_leg, Telum.inds(opposite)[opposite_leg].itags)),
-            ],
-            (opposite_leg,),
-        ),
-    )
-    return _check_frame(grown, opposite_side, "dd_cbe_expand opposite partner")
 end
 
 """

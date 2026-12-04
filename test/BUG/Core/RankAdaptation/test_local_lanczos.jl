@@ -80,14 +80,11 @@ for n in (8, 16)
     # measured 3.4e-11 (n 8) / 5.5e-11 (n 16); without the estimate the overlaps reach O(1)
     @test norm(basis' * basis - I) <= 1e-8
 end
-# `periodic_reorth = false` (`DDQRExpansion(lanczos_periodic_reorth = false)`): past depth 20 only
-# the partial reorthogonalisation guards the basis. The first 20 vectors are the periodic chain's,
-# bit for bit (the pass first acts on vector 21), so the knob reaches the chain exactly there; the
-# basis stays semi-orthogonal, and the chain's local answer `V_k exp(tau H_k) e_1` matches the
-# dense exponential as the periodic chain's does. Depth fixed at 30, past the pass's threshold,
-# with `||tau H||` (8 and ~10) small enough for 30 vectors to resolve the exponential. A stiff heat
-# operator (a 1D Laplacian, real tau, the stiff decay of the heat runs) and a unitary step on a
-# random Hermitian matrix.
+# Past depth 20 only the partial reorthogonalisation guards the basis (no periodic full pass): the
+# basis stays semi-orthogonal, and the chain's local answer `V_k exp(tau H_k) e_1` matches the dense
+# exponential. Depth fixed at 30 with `||tau H||` (8 and ~10) small enough for 30 vectors to
+# resolve the exponential. A stiff heat operator (a 1D Laplacian, real tau, the stiff decay of the
+# heat runs) and a unitary step on a random Hermitian matrix.
 let grid = 64,
     depth = 30,
     laplacian = Matrix(SymTridiagonal(fill(-2.0, grid), ones(grid - 1))) * grid^2,
@@ -104,85 +101,60 @@ let grid = 64,
         ),
     )
     for (label, generator, seed, tau) in cases
-        chains = map((true, false)) do periodic
-            _lanczos_chain(
-                seed,
-                vector -> generator * vector,
-                tau,
-                1e-10,
-                (_, _, _) -> true;
-                maxdepth = size(generator, 1),
-                fixed_depth = depth,
-                periodic_reorth = periodic,
-            )
-        end
-        periodic, partial = chains
+        chain = _lanczos_chain(
+            seed,
+            vector -> generator * vector,
+            tau,
+            1e-10,
+            (_, _, _) -> true;
+            maxdepth = size(generator, 1),
+            fixed_depth = depth,
+        )
         reference = exp(tau * generator) * seed
-        answer_error(chain) =
-            norm(
-                hcat(chain.basis[1:chain.n_h1]...) * (exp(tau * chain.hessenberg)[:, 1]) -
-                reference,
-            ) / norm(reference)
-        error_periodic, error_partial = answer_error(periodic), answer_error(partial)
-        @info "Lanczos without the periodic pass" label error_periodic error_partial
-        @test periodic.n_h1 == partial.n_h1 == depth   # the periodic pass ran (depth > 20)
-        @test all(periodic.basis[1:20] .== partial.basis[1:20])
-        @test periodic.basis[21] != partial.basis[21]  # and the knob dropped it
-        basis = hcat(partial.basis...)
+        local_answer = hcat(chain.basis[1:chain.n_h1]...) * (exp(tau * chain.hessenberg)[:, 1])
+        answer_error = norm(local_answer - reference) / norm(reference)
+        @info "Lanczos at depth $depth" label answer_error
+        @test chain.n_h1 == depth
+        basis = hcat(chain.basis...)
         @test norm(basis' * basis - I) <= 1e-6         # semi-orthogonal: entries ~ sqrt(eps)
-        @test error_periodic <= 1e-8
-        @test error_partial <= 1e-8
+        @test answer_error <= 1e-8
     end
 end
-# Arnoldi whose space grows while it runs (`rebase`, the in-chain CBE fed forward).
-let small_dim = 12,
-    full_dim = 20,
-    generator_rng = MersenneTwister(7),
-    random_matrix = randn(generator_rng, ComplexF64, full_dim, full_dim),
-    hamiltonian = Matrix(Hermitian((random_matrix + random_matrix') / 2)),
-    small_block = hamiltonian[1:small_dim, 1:small_dim],
-    seed = normalize(randn(generator_rng, ComplexF64, small_dim)),
+# `fixed_depth = N` stops at the tolerance or after N vectors, whichever comes first, in both
+# recurrences: an N above the depth the tolerance needs leaves the residual-stopped chain unchanged
+# (closed, the same vectors), an N below it cuts the chain at N and reports the tolerance unmet.
+let n = 40,
+    random_matrix = randn(MersenneTwister(21), ComplexF64, n, n),
+    generator = Matrix(Hermitian((random_matrix + random_matrix') / 2)),
+    seed = normalize(randn(MersenneTwister(22), ComplexF64, n)),
     tau = ComplexF64(-0.5im),
+    allowance = 1e-8,
     score = (_, _, _) -> true
 
-    plain = _arnoldi_chain(seed, x -> small_block * x, tau, 1e-10, score; maxdepth = small_dim)
-    # A rebase that never changes anything is the plain chain, vector for vector.
-    unchanged = _arnoldi_chain(
-        seed,
-        x -> small_block * x,
-        tau,
-        1e-10,
-        score;
-        maxdepth = small_dim,
-        rebase = () -> (embed = identity, apply = x -> small_block * x),
-    )
-    @test unchanged.weights == plain.weights
-    @test all(unchanged.basis .== plain.basis)
-    # The space grows from the first 12 coordinates to all 20 after the first step: zero padding is
-    # the isometric embedding, and the full generator acts from then on.
-    grew = Ref(false)
-    padding = zeros(ComplexF64, full_dim - small_dim)
-    function grow_once()
-        grew[] && return nothing
-        grew[] = true
-        return (embed = x -> vcat(x, padding), apply = x -> hamiltonian * x)
+    for chain_function in (_lanczos_chain, _arnoldi_chain)
+        run_chain(fixed_depth) = chain_function(
+            seed,
+            vector -> generator * vector,
+            tau,
+            allowance,
+            score;
+            maxdepth = n,
+            fixed_depth = fixed_depth,
+        )
+        residual_stopped = run_chain(0)
+        needed_depth = residual_stopped.n_h1
+        @test residual_stopped.closed && !residual_stopped.capped
+        @test 4 < needed_depth < n                      # the tolerance, not the space, ends it
+        @test residual_stopped.weights[end] <= allowance
+        loose_cap = run_chain(needed_depth + 5)
+        @test loose_cap.closed && !loose_cap.capped
+        @test loose_cap.n_h1 == needed_depth
+        @test loose_cap.weights == residual_stopped.weights
+        tight_cap = run_chain(needed_depth - 2)
+        @test tight_cap.n_h1 == needed_depth - 2
+        @test !tight_cap.closed && tight_cap.capped
+        @test tight_cap.weights[end] > allowance
+        @test tight_cap.weights == residual_stopped.weights[1:(needed_depth-1)]
     end
-    grown = _arnoldi_chain(
-        seed,
-        x -> small_block * x,
-        tau,
-        1e-10,
-        score;
-        maxdepth = 8,
-        fixed_depth = 8,
-        rebase = grow_once,
-    )
-    basis = hcat(grown.basis...)
-    @test size(basis) == (full_dim, 9)
-    @test norm(basis' * basis - I) <= 1e-10
-    # the first step is taken in the small space, exactly as the plain chain takes it
-    @test basis[1:small_dim, 1:2] ≈ hcat(plain.basis[1:2]...)
-    @test norm(basis[(small_dim+1):end, 1:2]) == 0
-    @test norm(basis[(small_dim+1):end, 3]) > 1e-3       # the next step reaches the grown space
 end
 println("LOCAL-LANCZOS-OK")

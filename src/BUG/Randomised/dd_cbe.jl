@@ -229,9 +229,9 @@ function _dd_select(frame, sketch, side::Symbol, kc::KernelCounters)
     return (orthonormal_basis, :householder)
 end
 
-# ── rank-revealing QR selection (`:rank_tail`, `rank_selection = :rrqr`) ───────────────────
+# ── ranked selection (`rank_selection`) ──────────────────────────────────────────────────
 
-"The accepted `rank_selection` values of `:rank_tail`."
+"The accepted `rank_selection` values of the ranked DD selections."
 const RANK_SELECTIONS = (:auto, :rrqr, :svd)
 
 """
@@ -244,49 +244,6 @@ to `:svd_orth` there). An explicit `:rrqr` or `:svd` is returned as given.
 _resolve_rank_selection(rank_selection::Symbol) =
     rank_selection === :auto ? (symmetry_mode() === :SU2 ? :svd : :rrqr) : rank_selection
 
-# `_tail_ranks` (the rank rule on the R factors' row weights) lives in `sector_qr.jl`.
-
-"""
-    _rrqr_tail_basis(frame, projected, side, allowance, cap, kc) -> (basis, count)
-
-`:rank_tail`'s rank selection by a rank-revealing QR: one column-pivoted QR per charge sector of
-the DD-projected sketch `projected` gives the tail of every rank at once ([`_tail_ranks`](@ref)),
-where the SVD selection bisects over ranks with one SVD, reorthogonalisation and residual per
-candidate. At most `cap` directions are kept, the fewest whose tail estimate fits `allowance` (in
-residual units, the indicator's scale divided out). The kept columns pass the DD-QR second pass
-against `frame` (`_REORTH_KEEP`, as in [`_dd_select`](@ref)). Abelian symmetries only.
-"""
-function _rrqr_tail_basis(
-    frame,
-    projected,
-    side::Symbol,
-    allowance::Float64,
-    cap::Int,
-    kc::KernelCounters,
-)
-    _require_abelian_rrqr()
-    left = side === :left
-    fl = left ? 3 : 1
-    perp = left ? perp_component : perp_component_right
-    ref = Telum.inds(frame)[fl]
-    tag = left ? _TAG_DD_L : _TAG_DD_R
-    numerical_floor = _CBE_EPS * norm(projected)
-    basis, dt, db = _measure(
-        () -> begin
-            first_pass = _pivoted_qr_basis(projected, fl, ref, tag) do factorizations
-                _tail_ranks(_rrqr_rank_inputs(factorizations, numerical_floor)..., allowance, cap)
-            end
-            first_pass === nothing ? nothing :
-            _thin_qr(perp(frame, first_pass), fl, ref, tag, _REORTH_KEEP)
-        end,
-    )
-    kc.t_qr += dt
-    kc.b_qr += db
-    kc.n_qr += 1
-    basis === nothing || (kc.qr_rank += leg_dim(basis, fl))
-    return (basis, basis === nothing ? 0 : leg_dim(basis, fl))
-end
-
 # `_rrqr_rank_inputs` and `_require_abelian_rrqr` live in `sector_qr.jl`.
 
 """
@@ -298,8 +255,8 @@ the second pass against `frame`; each rank's basis is built once. With the rank-
 factorised once and the pivoted rows are taken strongest first across sectors
 ([`_tail_ranks`](@ref) with no allowance), so a further rank costs only its columns and the bases
 are nested. `:svd` truncates an SVD of `projected` to each rank (the `rank_selection = :svd`
-knob, and SU(2)). The candidate ranks of `:rank_adaptive` / `:rank_fast`, the `fixed_rank` of
-`:fixed` and the controller's `cap_selection = :ranked` all come from here.
+knob, and SU(2)). The candidate ranks of `:rank_adaptive` and the `fixed_rank` of `:fixed` come
+from here.
 """
 function _ranked_bases(frame, projected, side::Symbol, rank_selection::Symbol, kc::KernelCounters)
     left = side === :left

@@ -14,13 +14,7 @@ recurrence. Each direction gets the same residual-integral weight and the same f
 [`_arnoldi_chain`](@ref); the stop is `_krylov_stop`'s. A complex diagonal element (a
 non-Hermitian generator) throws. At any depth, Simon's estimate of the loss of orthogonality to
 converged Ritz directions ([`_lanczos_omega`](@ref)) triggers a full CGS2 pass of the new vector
-and of the next one once it passes `sqrt(eps)` (partial reorthogonalisation). `periodic_reorth =
-true` (this function's default) also reorthogonalises every other column past depth 20 against the
-whole basis, the safeguard that predates the estimate; the estimate does not see that pass, so
-partial reorthogonalisation fires at the same points either way. A step passes
-`DDQRExpansion(lanczos_periodic_reorth)`, false by default.
-`weight_rule = :propagated` scores a direction of a non-unitary step one step later, once its
-diagonal completes `H_{k+1}` ([`_defers_weight`](@ref), [`_kry_weight`](@ref)).
+and of the next one once it passes `sqrt(eps)` (partial reorthogonalisation).
 """
 function _lanczos_chain(
     unit_seed,
@@ -32,11 +26,8 @@ function _lanczos_chain(
     amp::Float64 = 1.0,
     state_seed::Bool = true,
     fixed_depth::Int = 0,
-    weight_rule::Symbol = :unit,
-    periodic_reorth::Bool = true,
 )
     vs, weights = Any[unit_seed], Float64[amp]
-    pending = false                              # the newest direction awaits its weight
     Hm = zeros(ComplexF64, maxdepth + 1, maxdepth + 1)
     closed, capped, n_h1 = false, false, 0
     previous_beta = 0.0
@@ -58,22 +49,6 @@ function _lanczos_chain(
             ArgumentError("Lanczos needs a Hermitian one-site generator (imag alpha = $alpha)"),
         )
         Hm[lanczos_step, lanczos_step] = real(alpha)
-        # a deferred direction (`_defers_weight`): v_k, born last step, has H_k complete now
-        if pending
-            pending = false
-            weight =
-                amp * _kry_weight(
-                    Hm,
-                    lanczos_step - 1,
-                    tau;
-                    state_seed = state_seed,
-                    propagated = true,
-                )
-            push!(weights, weight)
-            score(vs[lanczos_step], weight, lanczos_step == 2) || (capped = true; break)
-            stop, closed = _krylov_stop(weight, allowance, lanczos_step - 1, fixed_depth)
-            stop && break
-        end
         image =
             lanczos_step > 1 ?
             _kconc(
@@ -83,16 +58,6 @@ function _lanczos_chain(
                     (previous_beta, real(alpha)),
                 ),
             ) : _kconc(_minus_combination(image, (vs[lanczos_step],), (real(alpha),)))
-        # Very long Hermitian recurrences lose orthogonality to converged Ritz directions ("ghost"
-        # Lanczos vectors). Correcting every other column past depth 20 avoids that without CGS2's
-        # O(m^2) cost at small depths; a numerical safeguard, not a change of the tolerance. The
-        # partial reorthogonalisation below guards the same loss on its own; dropping this pass
-        # (`periodic_reorth = false`, the step's default) made stiff heat BUG4 3-10% faster.
-        if periodic_reorth && lanczos_step >= 20 && iseven(lanczos_step)
-            # one classical Gram-Schmidt pass, subtracted in one sum (`_minus_combination`)
-            coefficients = [_kinner(basis_vector, image) for basis_vector in vs]
-            image = _kconc(_minus_combination(image, vs, coefficients))
-        end
         beta = norm(image)
         operator_norm = max(operator_norm, abs(real(alpha)) + beta + previous_beta)
         omega_next =
@@ -120,30 +85,11 @@ function _lanczos_chain(
         new_vector = _kconc((1.0 / beta) * image)
         push!(vs, new_vector)
         previous_beta = beta
-        # scored at the next step's diagonal when the propagated weight needs it
-        _defers_weight(weight_rule, Hm, lanczos_step, tau) && (pending = true; continue)
         weight = amp * _kry_weight(Hm, lanczos_step, tau; state_seed = state_seed)
         push!(weights, weight)
         score(new_vector, weight, lanczos_step == 1) || (capped = true; break)
         stop, closed = _krylov_stop(weight, allowance, lanczos_step, fixed_depth)
         stop && break
-    end
-    # the depth bound with a direction still waiting: scored by the unit weight, which caps the
-    # propagated one, so the frame still sees it
-    if pending
-        pending_closed = _score_pending_at_depth!(
-            weights,
-            vs,
-            Hm,
-            tau,
-            allowance,
-            score;
-            maxdepth = maxdepth,
-            amp = amp,
-            state_seed = state_seed,
-            fixed_depth = fixed_depth,
-        )
-        pending_closed === nothing ? (capped = true) : (closed = pending_closed)
     end
     closed || (capped = true)                    # depth bound with weight left
     # every step completes its diagonal (and the tridiagonal entries above it): H_{n_h1}
