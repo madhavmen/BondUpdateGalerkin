@@ -83,8 +83,9 @@ end
 # Past depth 20 only the partial reorthogonalisation guards the basis (no periodic full pass): the
 # basis stays semi-orthogonal, and the chain's local answer `V_k exp(tau H_k) e_1` matches the dense
 # exponential. Depth fixed at 30 with `||tau H||` (8 and ~10) small enough for 30 vectors to
-# resolve the exponential. A stiff heat operator (a 1D Laplacian, real tau, the stiff decay of the
-# heat runs) and a unitary step on a random Hermitian matrix.
+# resolve the exponential; allowance 0, so the tolerance never stops the chain before the fixed
+# depth (at 1e-10 it stops at 15 and 25 vectors). A stiff heat operator (a 1D Laplacian, real tau,
+# the stiff decay of the heat runs) and a unitary step on a random Hermitian matrix.
 let grid = 64,
     depth = 30,
     laplacian = Matrix(SymTridiagonal(fill(-2.0, grid), ones(grid - 1))) * grid^2,
@@ -105,7 +106,7 @@ let grid = 64,
             seed,
             vector -> generator * vector,
             tau,
-            1e-10,
+            0.0,
             (_, _, _) -> true;
             maxdepth = size(generator, 1),
             fixed_depth = depth,
