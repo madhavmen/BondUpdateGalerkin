@@ -40,11 +40,12 @@ The keywords an arm adds to the default step (Fig. 1, §3.3): `"default"` adds n
 problem's Krylov recurrence. `krylov_mode` other than `:auto` is written into the arm's
 `DDQRExpansion` (the default strategy's or the ablation's own), so every arm runs the same recurrence.
 The §3.3 factorial arms: A `fixed_both`, B `fixed_krylov`, C `fixed_cbe_sequential`, D `sequential`,
-E `default`; controls `exact_dd` (complete DD probe) and `rank_tail`; `relaxed_cap` the §4.1 cap check.
+E `default`; control `exact_dd` (complete DD probe); `relaxed_cap` the §4.1 cap check.
 `fixed_cbe` and `fixed_krylov` are the plan's fixed-rank / fixed-depth controls (`krylov_depthK`
-any fixed depth K), `sequential` the
-unranked adaptive Krylov stage, `rank_tail` the former single-sketch XX default, `checked` the
-validated closure loop, `trajectory` the experimental trajectory Krylov candidates.
+any depth cap K: the chain stops at the residual tolerance or after K vectors, whichever comes
+first), `sequential` the unranked adaptive Krylov stage, `checked` the validated closure loop.
+The former `rank_tail` and `trajectory` arms used options removed on 12-04 (`1649d0c`); their
+results are reproduced at an earlier commit, not here.
 """
 function bug_variant(name::AbstractString; krylov_mode::Symbol = :auto)
     keywords = _variant_keywords(name)
@@ -59,7 +60,6 @@ end
 "The deviation of an arm from the engine default, before the problem's recurrence is applied."
 function _variant_keywords(name::AbstractString)
     name == "default" && return (;)
-    name == "rank_tail" && return (expansion = DDQRExpansion(mode = :rank_tail),)
     name == "sequential" && return (krylov_rank_tol = 0.0,)
     name == "checked" && return (closure_checks = true,)
     # §4.1 "default vs relaxed cap": one ceiling max(d maxdim, d D_max) for every bond instead of
@@ -71,8 +71,8 @@ function _variant_keywords(name::AbstractString)
     name == "fixed_cbe" &&
         return (expansion = DDQRExpansion(mode = :fixed, fixed_width = 8, fixed_rank = 4),)
     name == "fixed_krylov" && return (expansion = DDQRExpansion(krylov_fixed_depth = 8),)
-    # krylov_depthK: the local Krylov stage stopped at a fixed depth K instead of by its residual
-    # (the observed-order ablation: does the residual-controlled depth add temporal order?)
+    # krylov_depthK: the local Krylov stage capped at K vectors (it still stops earlier when the
+    # residual tolerance is met; the observed-order ablation: does a deeper chain add temporal order?)
     if startswith(name, "krylov_depth")
         depth = parse(Int, chopprefix(name, "krylov_depth"))
         depth > 0 || error("variant $name: the fixed Krylov depth must be positive")
@@ -90,12 +90,6 @@ function _variant_keywords(name::AbstractString)
         expansion = DDQRExpansion(mode = :fixed, fixed_width = 8, fixed_rank = 4),
         krylov_rank_tol = 0.0,
     )
-    name == "trajectory" && return (
-        expansion = DDQRExpansion(
-            krylov_candidates = :trajectory,
-            krylov_frontier_candidates = :trajectory,
-        ),
-    )
     error("unknown BUG variant $name")
 end
 
@@ -111,9 +105,9 @@ function bug_option_record(variant::AbstractString, order::Integer; krylov_mode:
     keywords = bug_variant(variant; krylov_mode = krylov_mode)
     expansion = get(keywords, :expansion, DDQRExpansion())
     krylov_rank = get(keywords, :krylov_rank_tol, nothing)
-    sketch = if expansion.mode in (:rank_adaptive, :rank_fast)
+    sketch = if expansion.mode === :rank_adaptive
         "pilot=$(expansion.rank_initial_width);holdout=$(expansion.holdout_width)"
-    elseif expansion.mode in (:rank_tail, :fixed)
+    elseif expansion.mode === :fixed
         "width=$(expansion.fixed_width)"
     else
         "holdout=$(expansion.holdout_width)"
@@ -121,8 +115,6 @@ function bug_option_record(variant::AbstractString, order::Integer; krylov_mode:
     krylov_label =
         krylov_rank === nothing ? "tol_basis" : (krylov_rank == 0 ? "sequential" : string(krylov_rank))
     expansion.krylov_fixed_depth > 0 && (krylov_label *= ";fixed_depth=$(expansion.krylov_fixed_depth)")
-    expansion.krylov_candidates === :chain ||
-        (krylov_label *= ";candidates=$(expansion.krylov_candidates)")
     return Dict{Symbol,Any}(
         :expansion_mode => "$(variant):$(expansion.mode)/rank_selection=$(expansion.rank_selection)/krylov=$(expansion.krylov_mode)",
         :sketch_width => sketch,

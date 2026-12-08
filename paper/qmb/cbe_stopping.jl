@@ -10,8 +10,9 @@
 #                  bases of G_b (`_ranked_bases(...; :svd)`), k = 0 ... min(room, PB_MAXRANK);
 #   randomised     every mode of `dd_cbe_expand` on the same bond (the real step's code path, with the
 #                  step's tolerance allocation): `:rank_adaptive` (default; pilot + independent
-#                  holdout), `:rank_fast`, `:adaptive` (the legacy QR controller with holdout),
-#                  `:rank_tail` at sketch widths w, and `:fixed` at width w and rank k; per seed.
+#                  holdout), `:adaptive` (the legacy QR controller with holdout), and `:fixed` at
+#                  width w and rank k; per seed. (`:rank_fast` and `:rank_tail` were removed 12-04,
+#                  `1649d0c`; their rows exist only in data from earlier commits.)
 # Per variant: the selected rank, the TRUE residual ||(I - P_new) G_b|| (relative, and in the step's
 # indicator units |tau| / ||psi|| x residual, the units of the per-test tolerance `alloc.sample`),
 # whether the true residual exceeds that tolerance (a tolerance failure), the variant's own estimates
@@ -61,11 +62,9 @@ const SAMPLE_TRUNC = parse(Float64, get(ENV, "PB_SAMPLE_TRUNC", "1e-6"))
 function variant_configurations()
     configurations = Any[
         ("rank_adaptive", 4, (mode = :rank_adaptive, rank_initial_width = 4, holdout_width = 4)),
-        ("rank_fast", 4, (mode = :rank_fast, rank_initial_width = 4, holdout_width = 4)),
         ("adaptive_qr", 0, (mode = :adaptive, holdout_width = 4)),
     ]
     for width in WIDTHS
-        push!(configurations, ("rank_tail_w$width", width, (mode = :rank_tail, fixed_width = width)))
         for rank in FIXED_RANKS
             rank <= width && push!(configurations,
                                    ("fixed_w$(width)_k$rank", width, (mode = :fixed, fixed_width = width, fixed_rank = rank)))

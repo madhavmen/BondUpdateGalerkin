@@ -18,7 +18,7 @@
 #   3  truncation tolerance 1e-4 ... 1e-12 at tight basis, N = 32, h = 0.1, p = 2 / 4
 #   4  symmetry on / off at matched settings, N = 12, T = 2: U(1) then none in ONE job (same node):
 #      identical physics, zero forbidden-sector weight, storage and the in-job time ratio
-#   5  seed robustness of the randomised CBE: N = 32, h = 0.1, p = 2 / 4, seeds 1-5, default and rank_tail
+#   5  seed robustness of the randomised CBE: N = 32, h = 0.1, p = 2 / 4, seeds 1-5, default (rank_tail removed 12-04)
 #   6  XXZ order test (§4.4), Delta = 0.5 / 1 / 2, domain wall, N = 12 (sector ED), tiers A / B
 #   7  XXZ order test, N = 16
 #   8  XXZ Delta = 1, N = 32 against the converged TDVP2 reference (E_z, its error estimate recorded),
@@ -58,7 +58,7 @@ case $task in
 4) for symmetry in U1 none; do
        run symmetry_$symmetry PX_STATE=dw PX_SYMMETRY=$symmetry PX_TOL_BASIS=1e-8 PX_TOL_TRUNC=1e-10 PX_TOL_ROOT=1e-13 PX_L=12 PX_T=2 PX_OBS=0.4 PX_HS=0.1,0.05 PX_METHODS=bug1,bug2,bug3,bug4,tdvp2
    done ;;
-5) run seeds $common PX_L=32 PX_T=5 PX_OBS=0.5 PX_HS=0.1 PX_METHODS=bug1,bug2 PX_SEEDS=1,2,3,4,5 PX_VARIANTS=default,rank_tail ;;
+5) run seeds $common PX_L=32 PX_T=5 PX_OBS=0.5 PX_HS=0.1 PX_METHODS=bug1,bug2 PX_SEEDS=1,2,3,4,5 PX_VARIANTS=default ;;
 6|7) length=$([ $task -eq 6 ] && echo 12 || echo 16)
    for delta in 0.5 1 2; do for tier in A B; do
        [ $tier = A ] && tols="PX_TOL_BASIS=1e-6 PX_TOL_TRUNC=1e-8 PX_TOL_ROOT=1e-12" || tols="PX_TOL_BASIS=1e-8 PX_TOL_TRUNC=1e-10 PX_TOL_ROOT=1e-13"

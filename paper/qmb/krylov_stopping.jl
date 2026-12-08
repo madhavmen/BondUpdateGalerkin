@@ -13,7 +13,7 @@
 #           is recorded as a cross-check of the recurrence.
 # Per depth m (= the Krylov dimension, after m one-site applications), from ONE chain of the engine's
 # own recurrence `BUG._krylov_basis(...; fixed_depth = m_max)`:
-#   w_m      the residual-integral weight the engine stops on (`krylov_weight = :unit`),
+#   w_m      the residual-integral weight the engine stops on (the unit-time weight),
 #   ||R_m||  the new direction's component OUTSIDE the bond's current left frame U_0 (the spatial
 #            content a direction can add), as a (D_l d) x D_r matrix,
 #   eta_m    = w_m ||R_m||_F, the spatial score,

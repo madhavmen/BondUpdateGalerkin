@@ -15,7 +15,7 @@
 # chained afterany behind/ahead of the other timing jobs), one CPU class (x86-64-v4), -t 1, warmed
 # (every driver warms each arm on a short run first; walls exclude compilation).
 # Arms: A fixed_both, B fixed_krylov, C fixed_cbe_sequential, D sequential, E default; controls exact_dd
-# (complete DD probe) and rank_tail (former single-sketch default). Each at a tolerance ladder tol_basis
+# (complete DD probe); rank_tail removed 12-04 (1649d0c). Each at a tolerance ladder tol_basis
 # 1e-4 / 1e-6 / 1e-8 (tol_trunc = tol_basis x 1e-2, root 1e-12 / 1e-13) so the matched-error cost is
 # read off the error-vs-wall curves, not one point.
 #   0  XX domain wall N = 32, U(1), T = 5, h = 0.1 / 0.05, BUG 2 / 4
@@ -32,7 +32,7 @@
 set -u; source /scratch/m/Madhav.Menon/bondupdategalerkin/2026-11-30-paper-v2/env.sh
 banner; cd $NEW; J="julia -t 1 --startup-file=no --project=."
 task=$SLURM_ARRAY_TASK_ID; O=$D/timing/fig1c/task$task; mkdir -p $O; fail=0
-variants=fixed_both,fixed_krylov,fixed_cbe_sequential,sequential,default,exact_dd,rank_tail
+variants=fixed_both,fixed_krylov,fixed_cbe_sequential,sequential,default,exact_dd
 run() {   # label, driver, then ENV assignments
     local label=$1 driver=$2; shift 2; local s=$(date +%s)
     env "$@" /usr/bin/time -v -o $O/rss_$label.txt timeout -k 60 518400 $J $driver > $O/log_$label.txt 2>&1; local rc=$?
