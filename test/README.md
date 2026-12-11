@@ -21,6 +21,7 @@ never against the code under test.
 | | `test_mpo.jl` | An on-site MPO and the exact MPO-MPS product, with and without U(1). |
 | `BUG/Core/Sweeps/` | `test_frames.jl` | The canonical two-site bond snapshot `BondFrame`. |
 | | `test_frontier_compression.jl` | `frontier_tol`: compressed closure frontiers. |
+| | `test_frontier_measure_first.jl` | closure frontier sweeps measure first; a quiet bond's leak from its two-site block. |
 | | `test_polar_frame_su2.jl` | The closure's polar frame under SU(2) (stored unit singular value `sqrt(2j + 1)`): `polar(2A) = A` for SU(2) and U(1) isometries; one SU(2) Heisenberg BUG step (orders 2, 3) keeps the norm and energy and matches a sub-stepped SU(2) TDVP2 step. |
 | `BUG/Core/Interfaces/` | `test_state_conformance.jl` | The state contract, one suite for every state type and symmetry (QTT fields included). |
 | `BUG/Core/LocalSolvers/` | `test_krylov.jl` | The Krylov exponential and the root methods' stability functions; Gram-Schmidt in one sum (`_minus_combination`) against the pairwise sum, and CGS2; `tensor_inner`'s block dot (`Telum._dot_aligned`) against the contraction (U(1), none). |

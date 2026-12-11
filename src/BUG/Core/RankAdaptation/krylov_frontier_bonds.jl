@@ -61,6 +61,39 @@ function _right_leak(right_isometry, two_site)
     return norm(TLArray(two_site - contract(ov, (3,), right_isometry, (1,))))
 end
 
+# The leak on `side` of the two-site action `action`, outside the prescribed `isometry`.
+_side_leak(action, isometry, side::Symbol) =
+    side === :left ? _left_leak(isometry, action) : _right_leak(isometry, action)
+
+"""
+    _theta_onto_left(left_isometry, carry, right) -> TLArray
+
+`frame_theta(_frame_onto_left(left_isometry, carry, right))`, the two-site block
+`U0 (U0' carry) right`, without splitting `right` into its isometry and carried factor. A quiet
+frontier bond needs only this block and its action, so the split (a QR, ~4% of a heat BUG2 step,
+job 18622271) is paid only where the bond expands.
+"""
+function _theta_onto_left(left_isometry, carry, right)
+    bond_block = contract(contract(left_isometry', (1, 2), carry, (1, 2)), (2,), right, (1,))
+    return TLArray(contract(left_isometry, (3,), bond_block, (1,)))
+end
+
+"Row mirror of [`_theta_onto_left`](@ref): `left (carry V0') V0` for `V0 = right_isometry`."
+function _theta_onto_right(left, carry, right_isometry)
+    bond_block = contract(left, (3,), contract(carry, (2, 3), right_isometry', (2, 3)), (1,))
+    return TLArray(contract(bond_block, (3,), right_isometry, (1,)))
+end
+
+"""
+    _two_site_leak(theta, mpo, bond, lch, rch, isometry, side) -> Float64
+
+The exact leak of one frontier bond from its two-site block `theta` alone: the action
+`H theta`, then its part outside `isometry` on `side` (what `_bond_action` measures at
+`fold = false`, without the sketch closures that only an expansion or a sampled leak reads).
+"""
+_two_site_leak(theta, mpo, bond::Int, lch, rch, isometry, side::Symbol) =
+    _side_leak(apply_h_two_site(theta, mpo, bond, lch, rch), isometry, side)
+
 """
     _bond_action(expansion, frame, mpo, bond, lch, rch, left_isometry, right_isometry, side, fold,
                  rng) -> (skl, skr, leak, nh2)
@@ -97,7 +130,7 @@ function _bond_action(
     end
     action = apply_h_two_site(frame_theta(frame), mpo, bond, lch, rch)
     skl, skr = sketch_closures(expansion, frame, () -> action)
-    leak = side === :left ? _left_leak(left_isometry, action) : _right_leak(right_isometry, action)
+    leak = _side_leak(action, side === :left ? left_isometry : right_isometry, side)
     return (skl, skr, leak, 1)
 end
 

@@ -134,15 +134,23 @@ function _frontier_sweep!(
         fold = fold,
         bonds = !enrich && _BOND_TASKS[] && _frontier_parallel(parallel),
     )
+    # one half of the sweep, measured first when it enriches
+    sweep_half(half_sweep, frontier_mps, sweep_rng) = _measured_half(
+        half_sweep,
+        frontier_mps,
+        mpo,
+        sweep_frames,
+        tau,
+        alloc,
+        ckw;
+        kw(sweep_rng)...,
+    )
     rl, rr = if parallel
-        tR = Threads.@spawn _frontier_right(FmR, mpo, sweep_frames, tau, alloc, ckw; kw(rngR)...)
-        left_result = _frontier_left(Fm, mpo, sweep_frames, tau, alloc, ckw; kw(rng)...)
+        tR = Threads.@spawn sweep_half(_frontier_right, FmR, rngR)
+        left_result = sweep_half(_frontier_left, Fm, rng)
         (left_result, fetch(tR))
     else
-        (
-            _frontier_left(Fm, mpo, sweep_frames, tau, alloc, ckw; kw(rng)...),
-            _frontier_right(FmR, mpo, sweep_frames, tau, alloc, ckw; kw(rngR)...),
-        )
+        (sweep_half(_frontier_left, Fm, rng), sweep_half(_frontier_right, FmR, rngR))
     end
     lg = AdaptiveLedger()
     for half in (rl.ledger, rr.ledger)
@@ -223,6 +231,56 @@ function _frontier_sweep!(
         leaks_right = rr.leak,
         sleaks_left = rl.sleak,
         sleaks_right = rr.sleak,
+    )
+end
+
+"""
+    _measured_half(half_sweep, Fm, mpo, fr, tau, alloc, ckw; enrich, fold, nsample, kwargs...)
+
+One half (`half_sweep` is `_frontier_left` or `_frontier_right`) of a frontier sweep, MEASURED
+FIRST when it enriches. Almost every frontier bond is quiet (heat BUG2, N = 8, h = 0.00625: 5108
+of 5120 closure bonds over 320 steps, job 18622271), and a half with every bond quiet grows
+nothing, yet enriching it rebuilds each frame (a QR) and pushes its channels, only for
+`_frontier_sweep!` to discard them. A measuring half-sweep reads the generation's cached frame
+chain instead and returns the frames unchanged, so the enriching half-sweep runs only when a
+bond exceeds its share. At `fold = false` and `nsample = 0` neither half-sweep draws a random
+number, so that enriching half-sweep is the one an unmeasured sweep would run, on its own copy of
+`Fm`; otherwise the half enriches directly. Its two-site actions and seconds count both passes.
+"""
+function _measured_half(
+    half_sweep,
+    Fm::SymMPS,
+    mpo,
+    fr::KLFrames,
+    tau::ComplexF64,
+    alloc::BasisAllocation,
+    ckw::NamedTuple;
+    enrich::Bool,
+    fold::Bool,
+    nsample::Int,
+    kwargs...,
+)
+    # one pass of the half-sweep, enriching or measuring
+    half_pass(mode::Bool, frontier_mps) = half_sweep(
+        frontier_mps,
+        mpo,
+        fr,
+        tau,
+        alloc,
+        ckw;
+        enrich = mode,
+        fold = fold,
+        nsample = nsample,
+        kwargs...,
+    )
+    (enrich && !fold && nsample == 0) || return half_pass(enrich, Fm)
+    measured = half_pass(false, copy(Fm))
+    all(bond_leak -> indicator(alloc, bond_leak) <= alloc.per_bond, measured.leak) &&
+        return measured
+    grown = half_pass(true, Fm)
+    return merge(
+        grown,
+        (n_h2 = measured.n_h2 + grown.n_h2, seconds = measured.seconds .+ grown.seconds),
     )
 end
 

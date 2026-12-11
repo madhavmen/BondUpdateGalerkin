@@ -73,7 +73,9 @@ outside action is measured. If it exceeds the bond's share and `enrich` is set,
 [`_frontier_expand`](@ref) and `_krylov_enrich` append validated directions. Returns the new
 frames (generation `gen`), the root environment, the bond ledger and the per-bond misses. A
 measuring sweep (`enrich = false`) grows nothing and uses the cached frame chain
-([`_side_cache!`](@ref)).
+([`_side_cache!`](@ref)). Unless the leak is sampled (`fold`, `nsample > 0`), a bond's exact leak
+comes from its two-site block alone ([`_theta_onto_left`](@ref)) and its frame is built only if the
+bond expands.
 """
 function _frontier_left(
     Fm::SymMPS,
@@ -137,8 +139,17 @@ function _frontier_left(
             :left,
             "frontier U0 = Pm W[$bond] (gen $(fr.gen))",
         )
-        if pre === nothing
-            # the frontier's site tensor in the grown left gauge, then its two-site action
+        # the bond's frame, built here when the measurement reads it, else only if it expands
+        two_site_frame = nothing
+        if pre === nothing && !fold && nsample == 0
+            # the frontier's site tensor in the grown left gauge, then the exact leak of its
+            # two-site action, from the two-site block alone
+            site_core = carry === nothing ? Fm[bond] : contract(carry, (2,), Fm[bond], (1,))
+            rch = right_channels(rstack, bond + 2)
+            theta = _theta_onto_left(old_frame, site_core, Fm[bond+1])
+            leak[bond] = _two_site_leak(theta, mpo, bond, lch, rch, old_frame, :left)
+            two_site_calls = 1
+        elseif pre === nothing
             site_core = carry === nothing ? Fm[bond] : contract(carry, (2,), Fm[bond], (1,))
             two_site_frame = _frame_onto_left(old_frame, site_core, Fm[bond+1])
             rch = right_channels(rstack, bond + 2)
@@ -168,6 +179,8 @@ function _frontier_left(
         quiet = indicator(alloc, leak[bond]) <= alloc.per_bond
         nrec, rclosed, rov, rdef = 0, false, 0.0, 0.0
         Wi = if enrich && !quiet
+            two_site_frame === nothing &&
+                (two_site_frame = _frame_onto_left(old_frame, site_core, Fm[bond+1]))
             ex = _frontier_expand(two_site_frame, mpo, bond, lch, rch, :left, ckw, bl, rng)
             # the next site projected onto the expansion's right directions: (link, b_ex)
             right_projected = contract(Fm[bond+1], (2, 3), ex.V_ex', (2, 3))
@@ -306,8 +319,16 @@ function _frontier_right(
             :right,
             "frontier V0 = Z[$bond] Pm (gen $(fr.gen))",
         )
-        if pre === nothing
-            # the frontier's site tensor in the grown right gauge, then its two-site action
+        two_site_frame = nothing                 # as in `_frontier_left`
+        if pre === nothing && !fold && nsample == 0
+            # the frontier's site tensor in the grown right gauge, then the exact leak of its
+            # two-site action, from the two-site block alone
+            site_core = carry === nothing ? Fm[bond+1] : contract(Fm[bond+1], (3,), carry, (1,))
+            lch = left_channels(lstack, bond)
+            theta = _theta_onto_right(Fm[bond], site_core, old_frame)
+            leak[bond] = _two_site_leak(theta, mpo, bond, lch, rch, old_frame, :right)
+            two_site_calls = 1
+        elseif pre === nothing
             site_core = carry === nothing ? Fm[bond+1] : contract(Fm[bond+1], (3,), carry, (1,))
             two_site_frame = _frame_onto_right(Fm[bond], site_core, old_frame)
             lch = left_channels(lstack, bond)
@@ -337,6 +358,8 @@ function _frontier_right(
         quiet = indicator(alloc, leak[bond]) <= alloc.per_bond
         nrec, rclosed, rov, rdef = 0, false, 0.0, 0.0
         Zj = if enrich && !quiet
+            two_site_frame === nothing &&
+                (two_site_frame = _frame_onto_right(Fm[bond], site_core, old_frame))
             ex = _frontier_expand(two_site_frame, mpo, bond, lch, rch, :right, ckw, bl, rng)
             # the previous site projected onto the expansion's left directions: (b_ex, link)
             left_projected = contract(ex.U_ex', (1, 2), Fm[bond], (1, 2))

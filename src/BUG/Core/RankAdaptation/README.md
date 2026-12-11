@@ -62,7 +62,7 @@ quench needs; `work_ceiling_rule = :maxdim` (one ceiling `d*maxdim`) avoids it.
 | `krylov_arnoldi.jl` | `_arnoldi_chain`: CGS2 Arnoldi, any generator (the default when `hermitian = false`). |
 | `krylov_closure_frames.jl` | The order-p closure's frames (`KLFrames`), their environment caches, `KrylovFrontier`, `frames_from_state`, the projections of the state and its frontiers onto the frames. |
 | `krylov_closure_loop.jl` | The closure drivers `_krylov_closure!` and `_single_pass_closure!`: loop over the frontiers `j = 1..p-1` until each one's outside action is within its share. |
-| `krylov_frontier_bonds.jl` | One frontier bond: frames with a prescribed isometry, the leak measurements, the bond action, and `_frontier_expand` (the bond expansion inside the closure). |
+| `krylov_frontier_bonds.jl` | One frontier bond: frames with a prescribed isometry, the leak measurements (a quiet bond's from its two-site block alone), the bond action, and `_frontier_expand` (the bond expansion inside the closure). |
 | `truncation.jl` | The final rank truncation (`truncate_sweep!`, `truncate_recursive!`: by the pivoted QR's exact row tails or the SVD) and the deterministic rank and frame helpers shared with `BUG/Randomised` (preselection, the kept-state union's QR form, the Test A tail, per-sector room, reorthonormalisation). |
 
 The sweeps that call these, bond by bond, are in `../Sweeps/`.
