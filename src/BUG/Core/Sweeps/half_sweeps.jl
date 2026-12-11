@@ -25,9 +25,12 @@ mutable struct _HalfAcc
     tframe::Float64
     tenv::Float64
     kc::KernelCounters      # this half-sweep's kernel counters
+    # the environments the sweep carried through its new frames, one per bond it visited
+    # (`_side_cache!`'s frame chain, which the closure then need not rebuild)
+    chain::Vector{Any}
 end
 # An empty accumulator: zero counts and timers, fresh kernel counters.
-_HalfAcc() = _HalfAcc(0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, KernelCounters())
+_HalfAcc() = _HalfAcc(0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, KernelCounters(), Any[])
 
 """
 `build(args...)`, an environment build or push, charged to the half-sweep's `tenv` and
@@ -235,7 +238,9 @@ function _half_left!(
     carry = nothing                   # the original amplitude in the new frames, `(b_i, link)`
     kcar = Any[nothing for _ in cx.keep_states]   # each kept state's carry, `(b_i, link)`
     held = 0                          # frames this sweep has accumulated, running total
+    acc.chain = Vector{Any}(undef, length(psiL) - 1)
     for bond = 1:root_link
+        acc.chain[bond] = lch         # through the new frames 1..bond-1
         # The bond's left site with everything to its left already in the new frames.
         carried_site = carry === nothing ? psiL[bond] : contract(carry, (2,), psiL[bond], (1,))
         _fr = (frame_start = time_ns();
@@ -341,7 +346,9 @@ function _half_right!(
     carry = nothing                   # the original amplitude in the new frames, `(link, b_j)`
     kcar = Any[nothing for _ in cx.keep_states]   # each kept state's carry, `(link, b_j)`
     held = 0
+    acc.chain = Vector{Any}(undef, site_count - 1)
     for bond = (site_count-1):-1:root_link
+        acc.chain[bond] = rch         # through the new frames bond+1..L-1
         # The bond's right site with everything to its right already in the new frames.
         carried_site = carry === nothing ? psiR[bond+1] : contract(psiR[bond+1], (3,), carry, (1,))
         _fr = (frame_start = time_ns();

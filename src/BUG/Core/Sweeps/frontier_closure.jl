@@ -119,6 +119,8 @@ function _frontier_sweep!(
         )
     end
     sweep_frames = compressed ? _frames_with_private_stacks(fr) : fr
+    # before the halves run (concurrently): each side's stack from the other side's frame chain
+    compressed || _seed_stacks!(fr, Fm, mpo)
     FmR = copy(Fm)
     gen = fr.gen + 1
     amp = nF / max(nrm, eps())

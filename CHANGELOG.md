@@ -14,6 +14,10 @@ minor version may change the public API.
   enriching half with every bond quiet re-orthonormalised and re-pushed every frame only to
   discard them. The enriching half-sweep, when it runs, is unchanged (no random numbers are drawn
   before it at `fold = false`); the leaks change at round-off only.
+- The closure no longer rebuilds environments the step already has: the BUG half-sweeps' chains
+  through their new frames are the closure's frame chains, and each frontier half-sweep's stack
+  is the other side's chain with the link legs renamed (`_seed_stacks!`), one link built. Same
+  tensors; about half of the closure setup (heat BUG2 profile, job 18622271).
 
 ### Removed (USER 12-04: only the listed CBE and Krylov options remain)
 

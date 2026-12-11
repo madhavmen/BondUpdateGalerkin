@@ -39,6 +39,7 @@ end
     run_testfile("BUG/Core/Sweeps/test_frames.jl")
     run_testfile("BUG/Core/Sweeps/test_frontier_compression.jl")
     run_testfile("BUG/Core/Sweeps/test_frontier_measure_first.jl")
+    run_testfile("BUG/Core/Sweeps/test_frontier_setup_reuse.jl")
     run_testfile("BUG/Core/Sweeps/test_polar_frame_su2.jl")
     run_testfile("BUG/Core/Interfaces/test_state_conformance.jl")
     run_testfile("BUG/Core/LocalSolvers/test_krylov.jl")

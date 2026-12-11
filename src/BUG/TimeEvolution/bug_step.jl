@@ -301,6 +301,7 @@ function _cbe_bug_step!(
 
     # ── GENERAL ORDER: for `order > 1` close the root generator's frontiers j = 1..order-1,
     # growing both frame vectors in place; `closure_probe` only measures (`bug_step_stages.jl`).
+    # The half-sweeps' environment chains through these frames seed the closure's caches.
     nclose = 0
     closure = _close_root_frontiers!(
         KLFrames(
@@ -310,8 +311,8 @@ function _cbe_bug_step!(
             lenv_root,
             renv_root,
             0,
-            nothing,
-            nothing,
+            (gen = 0, chain = accL.chain, stack = nothing),
+            (gen = 0, chain = accR.chain, stack = nothing),
             Float64(eshift),
         ),
         psi,

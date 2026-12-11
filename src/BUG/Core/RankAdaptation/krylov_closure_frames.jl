@@ -75,6 +75,7 @@ parts do not depend on it. The two sides are separate fields and are built concu
 """
 function _prime_caches!(fr::KLFrames, psi::SymMPS, mpo, core)
     Fm = _frontier_mps(psi, fr, core)
+    _seed_stacks!(fr, Fm, mpo)
     right_task = Threads.@spawn _side_cache!(fr, Fm, mpo, :right)
     _side_cache!(fr, Fm, mpo, :left)
     fetch(right_task)
@@ -139,6 +140,53 @@ function _side_cache!(fr::KLFrames, Fm::SymMPS, mpo, side::Symbol)
 end
 
 """
+    _seed_stacks!(fr, Fm, mpo) -> fr
+
+Fill a side cache's missing environment stack from the OTHER side's frame chain, when both
+chains are this generation's. The left half-sweep's stack on links `c+2..L+1` is the right frame
+chain (`Fm[j] = Z[j-1]` there), and the right half-sweep's stack on links `1..c` is the left frame
+chain; only the link names differ, `Fm` carrying `psi`'s link tags and the frames their own. So
+the stack takes the chain's tensors with the link legs renamed, and builds only link `c+1`
+(through `Fm[c+1] = Z[c]`, which the chain stops short of). This was half of the closure's setup
+(heat BUG2, N = 8, h = 0.00625: 249 of 535 samples, job 18622271). `Fm` must be an uncompressed
+frontier, `(W ⊗ Z) core`; call it before concurrent half-sweeps, which then only read the caches.
+"""
+function _seed_stacks!(fr::KLFrames, Fm::SymMPS, mpo)
+    site_count, root_link = length(Fm), fr.root_link
+    current(cache) = cache !== nothing && cache.gen == fr.gen && cache.chain !== nothing
+    (current(fr.lcache) && current(fr.rcache)) || return fr
+    if fr.lcache.stack === nothing
+        env_stack = Any[missing for _ = 1:(site_count+1)]
+        env_stack[site_count+1] = nothing
+        for link = (root_link+2):site_count
+            # a right environment's link legs carry the tag of its site's left link
+            env_stack[link] = _env_on_link(
+                fr.rcache.chain[link-2].E,
+                Telum.inds(Fm[link])[1].itags,
+            )
+        end
+        env_stack[root_link+1] =
+            _mpo_right_step(env_stack[root_link+2], Fm[root_link+1], mpo[root_link+1])
+        fr.lcache = (gen = fr.gen, chain = fr.lcache.chain, stack = env_stack)
+    end
+    if fr.rcache.stack === nothing
+        env_stack = Any[missing for _ = 1:(site_count+1)]
+        env_stack[1] = nothing
+        for link = 2:root_link
+            # a left environment's link legs carry the tag of its site's right link
+            env_stack[link] =
+                _env_on_link(fr.lcache.chain[link].E, Telum.inds(Fm[link-1])[3].itags)
+        end
+        fr.rcache = (gen = fr.gen, chain = fr.rcache.chain, stack = env_stack)
+    end
+    return fr
+end
+
+# The environment `environment` (legs bra, mpo, ket) with both link legs renamed `link_tag`.
+_env_on_link(environment, link_tag) =
+    TLArray(setitag(setitag(environment, 1, link_tag), 3, link_tag))
+
+"""
     KrylovFrontier(core, degree, gen)
 
 A projected Krylov frontier `F_j = (tau^j / j!) B^j S0`: its coefficients `core` in the root
@@ -189,15 +237,29 @@ function frames_from_state(psi::SymMPS, mpo, root_link::Int)
         bond > root_link &&
             (right_frames[bond-1] = TLArray(setitag(right_frames[bond-1], 3, _tagZ(bond))))
     end
+    # the environment chains through the frames, kept as the side caches' frame chains
+    left_chain, right_chain = Vector{Any}(undef, site_count - 1), Vector{Any}(undef, site_count - 1)
     lenv = boundary_channels(mpo)
-    for site = 1:(root_link-1)
-        lenv = push_left_channels(lenv, mpo, left_frames[site], site)
+    for site = 1:root_link
+        left_chain[site] = lenv
+        site < root_link && (lenv = push_left_channels(lenv, mpo, left_frames[site], site))
     end
     renv = boundary_channels(mpo)
-    for bond = (site_count-1):-1:(root_link+1)
-        renv = push_right_channels(renv, mpo, right_frames[bond], bond + 1)
+    for bond = (site_count-1):-1:root_link
+        right_chain[bond] = renv
+        bond > root_link && (renv = push_right_channels(renv, mpo, right_frames[bond], bond + 1))
     end
-    return KLFrames(left_frames, right_frames, root_link, lenv, renv, 0)
+    return KLFrames(
+        left_frames,
+        right_frames,
+        root_link,
+        lenv,
+        renv,
+        0,
+        (gen = 0, chain = left_chain, stack = nothing),
+        (gen = 0, chain = right_chain, stack = nothing),
+        0.0,
+    )
 end
 
 """
