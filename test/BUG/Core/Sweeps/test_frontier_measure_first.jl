@@ -2,13 +2,16 @@
 # an enriching half-sweep runs only when a bond exceeds its share, and a quiet bond's exact leak is
 # taken from its two-site block alone (`_theta_onto_left` / `_theta_onto_right`), without the
 # isometry split of the bond frame. Sized to run in seconds (Heisenberg, L = 8, U(1), exact
-# selection, so no random numbers are drawn). Checks:
+# selection; only the `fold` case draws random numbers, from seeded streams). Checks:
 #   - the two-site block equals the frame route's `frame_theta(_frame_onto_*)` on every bond of
 #     both halves;
 #   - an enriching sweep whose bonds are all quiet leaves the frames, their generation and their
 #     tensors untouched, with the leaks of a measuring sweep;
 #   - where bonds exceed their share, each measured-first half returns what the enriching
-#     half-sweep alone returns, and the sweep grows the frames so the frontier leaks less.
+#     half-sweep alone returns, and the sweep grows the frames so the frontier leaks less;
+#   - under `fold` (BUG2's default; the leak is a sampled holdout) the measured-first half returns
+#     the enriching half's result and leaves the RNG stream where the enriching half leaves it,
+#     both when every bond is quiet and when the half enriches.
 
 using Test, LinearAlgebra, Random, Telum
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB
@@ -236,5 +239,66 @@ end
             nrm = state_norm,
         )
         @test after.leak < before.leak
+    end
+
+    @testset "fold: measured on a copy of the stream" begin
+        sweep_settings = (gen = 1, workcap = 64, amp = 1.0, bonds = false)
+        # 1e2: every bond quiet, so the measuring pass is the result; 1e-10: the half enriches
+        for tolerance in (1e2, 1e-10)
+            allocation, settings = closure_settings(tolerance)
+            frames = frames_from_state(state, hamiltonian, root_link)
+            frontier = first_frontier(state, hamiltonian, frames, time_step)
+            frontier_mps = _frontier_mps(state, frames, frontier.core)
+            for (half_sweep, bonds, old_frames) in (
+                (_frontier_left, 1:root_link, frames.left_frames),
+                (_frontier_right, root_link:(chain_length-1), frames.right_frames),
+            )
+                measured_stream, direct_stream = MersenneTwister(11), MersenneTwister(11)
+                first_measured = _measured_half(
+                    half_sweep,
+                    copy(frontier_mps),
+                    hamiltonian,
+                    frames,
+                    time_step,
+                    allocation,
+                    settings;
+                    enrich = true,
+                    fold = true,
+                    nsample = 0,
+                    rng = measured_stream,
+                    sweep_settings...,
+                )
+                direct = half_sweep(
+                    copy(frontier_mps),
+                    hamiltonian,
+                    frames,
+                    time_step,
+                    allocation,
+                    settings;
+                    enrich = true,
+                    fold = true,
+                    nsample = 0,
+                    rng = direct_stream,
+                    sweep_settings...,
+                )
+                @test first_measured.added == direct.added
+                @test first_measured.leak ≈ direct.leak rtol = 1e-10
+                # the two streams advanced by the same draws
+                @test rand(measured_stream, UInt64) == rand(direct_stream, UInt64)
+                if tolerance > 1
+                    @test direct.added == 0
+                    @test all(
+                        tensor_distance(first_measured.frames[bond], old_frames[bond]) == 0 for
+                        bond in bonds
+                    )
+                else
+                    @test direct.added > 0
+                    @test all(
+                        tensor_distance(first_measured.frames[bond], direct.frames[bond]) == 0
+                        for bond in bonds
+                    )
+                end
+            end
+        end
     end
 end

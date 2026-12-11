@@ -245,9 +245,12 @@ of 5120 closure bonds over 320 steps, job 18622271), and a half with every bond 
 nothing, yet enriching it rebuilds each frame (a QR) and pushes its channels, only for
 `_frontier_sweep!` to discard them. A measuring half-sweep reads the generation's cached frame
 chain instead and returns the frames unchanged, so the enriching half-sweep runs only when a
-bond exceeds its share. At `fold = false` and `nsample = 0` neither half-sweep draws a random
-number, so that enriching half-sweep is the one an unmeasured sweep would run, on its own copy of
-`Fm`; otherwise the half enriches directly. Its two-site actions and seconds count both passes.
+bond exceeds its share, on its own copy of `Fm`. The measuring pass draws from a copy of `rng`:
+a half with every bond quiet draws exactly what the enriching pass would (each bond's holdout
+under `fold`, the sampled leak when `nsample > 0`), so `rng` is advanced to the copy's state;
+otherwise the enriching pass starts from the stream an unmeasured sweep would see. BUG2 runs
+`fold = true` (`fold_omega` defaults to `order > 1 && !exact`). Its two-site actions and seconds
+count both passes.
 """
 function _measured_half(
     half_sweep,
@@ -260,10 +263,11 @@ function _measured_half(
     enrich::Bool,
     fold::Bool,
     nsample::Int,
+    rng::AbstractRNG,
     kwargs...,
 )
     # one pass of the half-sweep, enriching or measuring
-    half_pass(mode::Bool, frontier_mps) = half_sweep(
+    half_pass(mode::Bool, frontier_mps, pass_rng) = half_sweep(
         frontier_mps,
         mpo,
         fr,
@@ -273,13 +277,17 @@ function _measured_half(
         enrich = mode,
         fold = fold,
         nsample = nsample,
+        rng = pass_rng,
         kwargs...,
     )
-    (enrich && !fold && nsample == 0) || return half_pass(enrich, Fm)
-    measured = half_pass(false, copy(Fm))
-    all(bond_leak -> indicator(alloc, bond_leak) <= alloc.per_bond, measured.leak) &&
+    enrich || return half_pass(false, Fm, rng)
+    measuring_rng = copy(rng)
+    measured = half_pass(false, copy(Fm), measuring_rng)
+    if all(bond_leak -> indicator(alloc, bond_leak) <= alloc.per_bond, measured.leak)
+        copy!(rng, measuring_rng)
         return measured
-    grown = half_pass(true, Fm)
+    end
+    grown = half_pass(true, Fm, rng)
     return merge(
         grown,
         (n_h2 = measured.n_h2 + grown.n_h2, seconds = measured.seconds .+ grown.seconds),

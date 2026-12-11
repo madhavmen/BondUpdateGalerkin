@@ -8,12 +8,14 @@ minor version may change the public API.
 ### Performance
 
 - The order-p closure's frontier sweeps measure each enriching half first and run the enriching
-  half-sweep only where a bond exceeds its share (`_measured_half`); a quiet bond's exact leak is
-  taken from its two-site block alone, without the isometry split of its frame. Almost every
-  closure bond is quiet (heat BUG2, N = 8, h = 0.00625: 5108 of 5120 over 320 steps), and an
-  enriching half with every bond quiet re-orthonormalised and re-pushed every frame only to
-  discard them. The enriching half-sweep, when it runs, is unchanged (no random numbers are drawn
-  before it at `fold = false`); the leaks change at round-off only.
+  half-sweep only where a bond exceeds its share (`_measured_half`); at `fold = false` a quiet
+  bond's exact leak is taken from its two-site block alone, without the isometry split of its
+  frame. Almost every closure bond is quiet (heat BUG2, N = 8, h = 0.00625: 5108 of 5120 over 320
+  steps), and an enriching half with every bond quiet re-orthonormalised and re-pushed every
+  frame only to discard them. The measuring pass draws from a copy of the RNG stream, which the
+  stream then takes over only if every bond is quiet, so the enriching half-sweep, when it runs,
+  is unchanged, also under `fold` (BUG2's default, whose leaks are sampled holdouts); the leaks
+  change at round-off only.
 - The closure no longer rebuilds environments the step already has: the BUG half-sweeps' chains
   through their new frames are the closure's frame chains, and each frontier half-sweep's stack
   is the other side's chain with the link legs renamed (`_seed_stacks!`), one link built. Same
