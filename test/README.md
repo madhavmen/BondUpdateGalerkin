@@ -53,7 +53,7 @@ never against the code under test.
 | | `test_nonlinear_step.jl` | `qtt_bug_step!`: convergence on an exact nonlinear solution, tolerances, solver routing, the frozen Heston and GP runs, and the Heston step's rational root and Newton stages against the dense Radau IIA(2) step. |
 | `QTTS/Models/Heston/` | `test_heston.jl` | The Heston generator against dense, mass conservation, a manufactured affine solution, the BUG step against the dense exponential. |
 | `QTTS/Models/GrossPitaevskii/` | `test_gross_pitaevskii.jl` | The GP right-hand side on QTT against dense. |
-| `Baselines/` | `test_baselines.jl` | TDVP2 on the XX chain against its frozen run and free fermions; one-site CBE-TDVP on the XX chain against free fermions (bonds opened from a product state, dt order) and on the Heisenberg chain against the dense exponential; a QTT TDVP2 step against the dense exponential. |
+| `Baselines/` | `test_baselines.jl` | TDVP2 on the XX chain against its frozen run and free fermions; one-site CBE-TDVP on the XX chain against free fermions (bonds opened from a product state, dt order) and on the Heisenberg chain against the dense exponential; both schemes' backward-substep amplification on XX + dephasing (MPDO): never contracting, below `exp(h gamma L / 4)`, exactly 1 at gamma = 0, recording leaves the state unchanged; a QTT TDVP2 step against the dense exponential. |
 | `quality/` | `import_boundaries.jl` | Module boundaries: no forbidden module references, `BUG/Core` uses no higher-layer name, baselines never run a BUG step. |
 | | `aqua.jl` | Package hygiene with Aqua (undefined exports, ambiguities, compat, piracy). |
 

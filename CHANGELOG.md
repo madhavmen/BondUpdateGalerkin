@@ -5,6 +5,29 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Fixed (numerical: weak-symmetry Lindblad MPO, 12-25)
+
+- Telum (`deps/Telum/src/TLArray.jl`) read a complex factor on a conjugated view back
+  conjugated: `sector_rmt_permuted` conjugated the payload but returned the stored scale, while a
+  conjugated view's value is `conj(stored_scale * raw)` (the convention of `_view_scale` and of
+  contraction). Every reader that goes through it (`copy`, `Array`, `oplus`, the factorizations,
+  `_sector_block`) therefore materialized `c * X'` as `conj(c) * X'`; contractions were right.
+  The unsymmetric `setindex!` inverse and the 0-D scalar reads (`q[]`) now follow the same
+  convention. Consequence: `pair_mpo` multiplies the charged right half of a pair, stored as an
+  adjoint view, by its coupling, so under `liouville_space(...; sym = :weak)` the `-1im`/`+1im`
+  Hamiltonian couplings were flipped and the Lindblad MPO evolved `conj(rho)` (OS-U2 weak: 1.57
+  and 1.49 relative to the dense Liouvillian, its assertion skipped since the Telum migration).
+  OS-U2 asserts the weak cases again and OS-U2b tests the coupling on an adjoint half. Results of
+  weak- and strong-symmetry MPDO runs before this fix are invalid; `:none` has no charged halves
+  and was unaffected (OS-U2 `:none` 8.5e-17). `:strong` takes the same adjoint path for a charged
+  pair and had no dense test; OS-U2 now tests it (XX + dephasing and Bose-Hubbard without loss,
+  the jumps a strong U(1) admits): 1.85 and 1.55 before the fix, 5.7e-17 and 0.0 after.
+  Real couplings and real tensors were never affected. The
+  collective-emission builders (`collective_emission_mpo`, `collective_emission_channels`) put
+  complex phases on adjoint `Sp'` halves too and had no test: a new MCWF test checks `Q psi` and
+  `L_± psi` against dense operators at Γ₊ ≠ Γ₋, where the sign of `k` is visible (at Γ₊ = Γ₋
+  `Q` is even in `k`).
+
 ### Changed (numerical: new defaults, USER 12-25)
 
 - `DDQRExpansion()` is `mode = :fixed`, `fixed_width = 4`, `fixed_rank = 2`,
@@ -51,6 +74,15 @@ minor version may change the public API.
 
 ### Added (baseline, default off: no numerical change)
 
+- `tdvp1_cbe_step!(...; backward_norms = Float64[])` records every backward zero-site substep's
+  raw amplification `||core_after|| / ||core_before||`, as `tdvp2_step!`'s `backward_norms` does
+  for its backward one-site substeps (measurement only, the state is unchanged). Under a damping
+  generator (Hermitian part <= 0) a backward substep can only amplify, by up to
+  `exp(|lambda_min| h / 2)`: the measured mechanism of the TDVP step-size limit in the dissipative
+  study. A new baseline test checks, for both schemes on XX + dephasing (MPDO), that no substep
+  contracts, the `exp(h gamma L / 4)` bound, exact norm preservation at gamma = 0, and that the
+  recording leaves the state bit-identical. `paper/qmb/dephasing_xx.jl` and
+  `paper/qmb/collective_emission.jl` record it for both TDVP arms.
 - `tdvp1_cbe_step!(...; expansion_growth = g)` additionally holds each bond expansion of a bond
   `D_b` wide to `max(ceil(g D_b), D_b + 1)`, the reference CBE-TDVP's `D + D~` with `D~ ~ D/10` at
   `g = 1.1` (Li, Gleis and von Delft). The default `nothing` keeps filling the BUG's

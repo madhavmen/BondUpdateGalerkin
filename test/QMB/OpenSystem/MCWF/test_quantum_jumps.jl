@@ -72,3 +72,39 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         @test first_run.times == time_grid
     end
 end
+
+@testset "collective emission: Q and the jumps L_± against dense operators" begin
+    # Γ₊ ≠ Γ₋ makes the couplings complex. Both builders multiply a complex phase into a charged
+    # adjoint half (`Sp'`), the pattern Telum read back conjugated before the 12-25 fix, so the
+    # wave-number sign is checked on Q·ψ and L_±·ψ: Q(-k) = conj(Q(k)) differs from Q(k) there.
+    set_symmetry!(:U1)
+    chain_length = 4
+    gamma_plus, gamma_minus, wave_number = 0.7, 0.2, 0.9
+    hamiltonian = xxz_mpo(chain_length; J = 1.0, delta = 0.0)
+    psi = neel_state(chain_length)
+    for _ = 1:2
+        cbe_bug_step!(psi, hamiltonian, ComplexF64(-0.3im); maxdim = 16)
+    end
+    dense_psi = dense_state(psi)
+    phased_lowering(sign) = sum(
+        cis(sign * wave_number * site) * _embed(_SM, site, chain_length) for site = 1:chain_length
+    )
+    dense_jumps = Dict(
+        "L+" => sqrt(gamma_plus) * phased_lowering(1),
+        "L-" => sqrt(gamma_minus) * phased_lowering(-1),
+    )
+    dense_loss = sum(jump' * jump for jump in values(dense_jumps))
+    expected_loss = dense_loss * dense_psi
+    @test norm(conj(dense_loss) * dense_psi - expected_loss) > 1e-2 * norm(expected_loss)
+
+    loss_mpo = collective_emission_mpo(chain_length; gamma_plus, gamma_minus, k = wave_number)
+    @test norm(dense_state(mpo_product(loss_mpo, psi)) - expected_loss) < 1e-10 * norm(expected_loss)
+
+    channels = collective_emission_channels(chain_length; gamma_plus, gamma_minus, k = wave_number)
+    @test sort([channel.name for channel in channels]) == ["L+", "L-"]
+    for channel in channels
+        expected_jump = dense_jumps[channel.name] * dense_psi
+        @test norm(dense_state(factor_product(channel.factors[1], psi)) - expected_jump) <
+              1e-10 * norm(expected_jump)
+    end
+end

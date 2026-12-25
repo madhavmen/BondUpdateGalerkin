@@ -1348,7 +1348,12 @@ end
 Return sector `sector` in RMT-axis order `perm`, composing it with `q`'s
 deferred view permutation. The payload is reused when no permutation or complex
 conjugation copy is needed; otherwise a copied/permuted payload is returned.
-`scale` remains separate so callers can defer multiplication.
+`scale` remains separate so callers can defer multiplication: the sector's value
+is `scale .* rmt`. A conjugated view's value is `conj(stored_scale * raw)` (the
+convention of `_view_scale` and of `prepared_sector_rmt` in contract.jl), so when
+the payload is conjugated here the returned scale is conjugated with it; returning
+the stored scale instead conjugates every complex factor of a conjugated view
+(`c * X'` read back as `conj(c) * X'`).
 """
 function sector_rmt_permuted(q::Union{TLArray{T, QD}, TLArrayContraction{T, QD},
                                       SubTLArray{T, QD},
@@ -1367,6 +1372,7 @@ function sector_rmt_permuted(q::Union{TLArray{T, QD}, TLArrayContraction{T, QD},
               _hptt_permutedims(rmt, source_perm)
     if stored_conj(q) && !(T <: Real)
         payload .= conj.(payload)
+        return payload, conj(scale)
     end
     return payload, scale
 end
@@ -1878,10 +1884,8 @@ function Base.setindex!(q::TLArray{T, QD, 0}, value, I...) where {T, QD}
 
     data = _unsymmetric_dense_data(q)
     setindex!(data, value, I...)
-    logical = data ./ scale
-    if stored_conj(q) && !(T <: Real)
-        logical .= conj.(logical)
-    end
+    # the inverse of value = conj(scale * raw) on a conjugated view (see `sector_rmt_permuted`)
+    logical = stored_conj(q) && !(T <: Real) ? conj.(data) ./ scale : data ./ scale
     stored_data = stored_perm(q) == _identity_phys_perm(Val(QD)) ? logical :
                   permutedims(logical, _inverse_phys_perm(stored_perm(q)))
     copyto!(raw, stored_data)
@@ -1924,9 +1928,13 @@ function Base.getindex(q::TLArray{T, 0, N, N}) where {T, N}
         sector_index = findfirst(!, q.iszero)
         rmt, scale = sector_rmt(q, sector_index)
         @assert length(rmt) == 1 "0D TLArray RMT must be a scalar"
-        return scale * only(rmt) * _scalar_wmat_product(q, sector_index)
+        return _scalar_view_value(q, scale * only(rmt)) * _scalar_wmat_product(q, sector_index)
     else return zero(T) end
 end
+
+# A conjugated view's value is conj(stored_scale * raw) (see `sector_rmt_permuted`).
+@inline _scalar_view_value(q::AbstractTLArray, scaled_raw) =
+    stored_conj(q) ? conj(scaled_raw) : scaled_raw
 
 """
     getindex(q::TLArrayContraction{T,0,N,N}) -> Number
@@ -1943,7 +1951,7 @@ function Base.getindex(q::TLArrayContraction{T, 0, N, N}) where {T, N}
         compute_sectors(q, [sector_index])
         rmt, scale = sector_rmt(q, sector_index)
         @assert length(rmt) == 1 "0D TLArrayContraction RMT must be a scalar"
-        return scale * only(rmt) * _scalar_wmat_product(q, sector_index)
+        return _scalar_view_value(q, scale * only(rmt)) * _scalar_wmat_product(q, sector_index)
     else return zero(T) end
 end
 

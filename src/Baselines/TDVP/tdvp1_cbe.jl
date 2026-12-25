@@ -153,6 +153,11 @@ Keywords:
     at about 1.6 times the cost; set `reorth = true` where the local chain loses orthogonality
     (BUG-Julia saw norm loss without it on an L = 8 XX chain).
   - `rng`: the expansion's random stream.
+  - `backward_norms` (`nothing`): a vector that receives every backward zero-site substep's raw
+    amplification `||core_after|| / ||core_before||`, as `tdvp2_step!(...; backward_norms)` does for
+    its backward one-site substeps. Under a damping generator this substep integrates backwards in
+    time and can amplify the damped modes by up to `exp(gamma |tau| / 2)`, the step-size limit
+    of the projector splitting. Measurement only: the evolved state is unchanged.
 """
 function tdvp1_cbe_step!(
     psi::SymMPS,
@@ -172,6 +177,7 @@ function tdvp1_cbe_step!(
     reorth::Bool = false,
     hermitian::Bool = true,
     rng::AbstractRNG = MersenneTwister(0x5EED),
+    backward_norms::Union{Nothing,Vector{Float64}} = nothing,
 )
     site_count = length(psi)
     site_count >= 2 || throw(ArgumentError("tdvp1_cbe_step! needs at least two sites"))
@@ -240,11 +246,14 @@ function tdvp1_cbe_step!(
     # rather than rebuilt by `zero_site_h`: the same contractions, two fewer per bond.
     function backward_zero_site(bond_left_env, bond_right_env, core)
         effective_h = MPOZeroSiteH(bond_left_env.E, bond_right_env.E)
-        return exponential(
+        norm_before = backward_norms === nothing ? 0.0 : norm(core)
+        evolved_core = exponential(
             vector -> (zero_site_calls += 1; apply_zero_site(effective_h, vector)),
             -half,
             core,
         )
+        backward_norms === nothing || push!(backward_norms, norm(evolved_core) / norm_before)
+        return evolved_core
     end
     # Grow `side`'s frame of bond (bond, bond+1); the state is unchanged (the expansion is lossless).
     function expand!(bond, left_env, right_env, side)

@@ -224,6 +224,16 @@ end
         @test vp2.scale == one(eltype(vp2))
         @test vp2.perm == (1, 2, 3)
         @test norm(copy(vp2) - q) < 1e-10
+
+        # A complex factor on a conjugated view: its value is c * conj(X), so the
+        # materialization must not conjugate c (it did: `c * X'` read back as conj(c) * X').
+        q_complex = copy(q * (1.0 + 0.5im))
+        @test eltype(q_complex) <: Complex
+        scaled_conj = Telum._view_scale(Telum._view_conj(q_complex), 2.0im)
+        @test scaled_conj.conj
+        @test norm(copy(scaled_conj) - 2.0im * conj(q_complex)) < 1e-10
+        @test norm(copy(Telum._view_permutedims(scaled_conj, (2, 1, 3))) -
+                   permutedims(2.0im * conj(q_complex), (2, 1, 3))) < 1e-10
     end
 
     @testset "decomposition assembly keeps orientation" begin

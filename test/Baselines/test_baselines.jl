@@ -168,6 +168,67 @@ sz_profile(psi) = real.(magnetisation(copy(psi))) ./ real(overlap(psi, psi))
         @test state_error <= 1e-3
     end
 
+    @testset "backward substeps under dephasing: never contracting, exp bound, measurement only" begin
+        # XX + bulk dephasing as an MPDO (weak U(1)). In the Hilbert-Schmidt inner product -i[H, .]
+        # is anti-Hermitian and gamma D[n] is Hermitian with eigenvalues -gamma (n_a - n_b)^2 / 2 in
+        # [-gamma/2, 0] per site, so the generator's Hermitian part lies in [-gamma L / 2, 0], and so
+        # does that of its projection onto an orthonormal tangent space. A backward substep
+        # exp(-h/2 K) therefore never shrinks the norm, grows it by at most exp(h gamma L / 4), and
+        # at gamma = 0 preserves it. This is the step-size limit of the projector splitting on a
+        # damping generator, which the BUG (no backward substep) does not have.
+        set_symmetry!(:U1)
+        clear_fusion_cache!()
+        chain_length, step_size, step_count = 4, 0.25, 3
+        liouville = liouville_space([1, -1]; sym = :weak)
+        occupied = ComplexF64[1 0; 0 0]
+        raising, lowering = ComplexF64[0 1; 0 0], ComplexF64[0 0; 1 0]
+        couplings = zeros(chain_length, chain_length)
+        foreach(site -> couplings[site, site+1] = 1.0, 1:(chain_length-1))
+        generator(gamma) = lindblad_mpo(
+            liouville, chain_length;
+            pairs = Any[(raising, lowering, couplings), (lowering, raising, couplings)],
+            jumps = Any[(occupied, gamma)],
+        )
+        initial() = mpdo_product_state(liouville, [isodd(site) ? occupied : I - occupied for site = 1:chain_length])
+        tdvp1(rho, mpo, seed; keywords...) = tdvp1_cbe_step!(
+            rho, mpo, ComplexF64(step_size);
+            maxdim = 16, trunc_thresh = 1e-12, tol_basis = 1e-10, hermitian = false,
+            rng = Random.MersenneTwister(seed), keywords...,
+        )
+        tdvp2(rho, mpo; keywords...) =
+            tdvp2_step!(rho, mpo, ComplexF64(step_size); maxdim = 16, trunc_thresh = 1e-12, hermitian = false, keywords...)
+        for gamma in (0.0, 2.0)
+            mpo = generator(gamma)
+            upper_bound = exp(step_size * gamma * chain_length / 4)
+            # substeps per step: TDVP1-CBE one zero-site substep per bond and half-sweep, TDVP2 one
+            # one-site substep per interior site and half-sweep
+            for (name, step!, substeps_per_step) in (
+                ("tdvp1cbe", (rho, seed, norms) -> tdvp1(rho, mpo, seed; backward_norms = norms), 2 * (chain_length - 1)),
+                ("tdvp2", (rho, seed, norms) -> tdvp2(rho, mpo; backward_norms = norms), 2 * (chain_length - 2)),
+            )
+                rho = initial()
+                all_norms = Float64[]
+                for step = 1:step_count
+                    step_norms = Float64[]
+                    step!(rho, step, step_norms)
+                    @test length(step_norms) == substeps_per_step
+                    append!(all_norms, step_norms)
+                end
+                println("BACKWARD $name gamma=$gamma min=", minimum(all_norms), " max=", maximum(all_norms), " bound=", upper_bound)
+                @test minimum(all_norms) >= 1 - 1e-9
+                @test maximum(all_norms) <= upper_bound * (1 + 1e-9)
+                iszero(gamma) ? (@test maximum(all_norms) <= 1 + 1e-9) : (@test maximum(all_norms) > 1 + 1e-6)
+            end
+            # measurement only: the same seeded step with and without the recording vector
+            recorded, plain = initial(), initial()
+            for step = 1:step_count
+                tdvp1(recorded, mpo, step; backward_norms = Float64[])
+                tdvp1(plain, mpo, step)
+            end
+            @test dense_state(recorded) == dense_state(plain)
+        end
+    end
+
     @testset "QTT TDVP2 at full rank is the exact flow" begin
         set_symmetry!(:none)
         clear_fusion_cache!()

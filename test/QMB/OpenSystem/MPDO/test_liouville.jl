@@ -35,13 +35,17 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "liouville_fixtures.jl"))
 
     @testset "OS-U2: Lindblad MPO == dense Liouvillian" begin
         cases = Any[]
-        for sym in (:weak, :none)
+        # `:strong` grades ket and bra charges separately, so only jumps that keep both (dephasing)
+        # are allowed: the boundary drive and the pair loss are left out there. Its hopping halves are
+        # charged on one side, the adjoint-view path with -1im / +1im couplings, like `:weak`.
+        for sym in (:weak, :strong, :none)
             L = 3
-            pairs, hs, jumps = _xx_model(L)
+            drive = sym !== :strong
+            pairs, hs, jumps = _xx_model(L; drive = drive)
             push!(
                 cases,
                 (
-                    "XX+dephasing+drive $sym",
+                    "XX+dephasing$(drive ? "+drive" : "") $sym",
                     liouville_space([1, -1]; sym = sym),
                     L,
                     2,
@@ -51,20 +55,22 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "liouville_fixtures.jl"))
                 ),
             )
         end
-        L = 3
-        pairs, hs, jumps, q, d = _bh_model(L)
-        push!(
-            cases,
-            (
-                "Bose-Hubbard nmax=2 loss weak",
-                liouville_space(q; sym = :weak),
-                L,
-                d,
-                pairs,
-                hs,
-                jumps,
-            ),
-        )
+        for (sym, loss_rate) in ((:weak, 0.4), (:strong, 0.0))
+            L = 3
+            pairs, hs, jumps, q, d = _bh_model(L; gam = loss_rate)
+            push!(
+                cases,
+                (
+                    "Bose-Hubbard nmax=2 $(iszero(loss_rate) ? "no loss" : "loss") $sym",
+                    liouville_space(q; sym = sym),
+                    L,
+                    d,
+                    pairs,
+                    hs,
+                    jumps,
+                ),
+            )
+        end
         for (name, ls, L, d, pairs, hs, jumps) in cases
             W = lindblad_mpo(ls, L; pairs = pairs, onsite_h = hs, jumps = jumps)
             Wd = _lv_mpo_dense(W, ls, L)
@@ -76,10 +82,27 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "liouville_fixtures.jl"))
             Lmpo[P, P] = transpose(Wd)
             err = norm(Lmpo - Ld) / norm(Ld)
             @info "OS-U2 $name: ||L_mpo - L_dense|| / ||L|| = $err"
-            if !occursin("weak", name)     # the weak-symmetry cases disagree on main too
-                @test err < 1e-12
-            end
+            @test err < 1e-12
         end
+    end
+
+    @testset "OS-U2b: a complex coupling on a charged adjoint half" begin
+        # `_liouville_vertex` stores a charged right half as the adjoint view of the tensor of SB', and
+        # `pair_mpo` multiplies it by the coupling (-1im / +1im). Telum read `c * X'` back as
+        # conj(c) * X', so the weak-symmetry Lindblad MPO evolved conj(rho) (OS-U2 weak at 1.57).
+        ls = liouville_space([1, -1]; sym = :weak)
+        adjoint_half = liouville_op(ls, Matrix(ket_super(_SPm)'))'
+        @test length(Telum.inds(adjoint_half)) == 3                     # charged: the adjoint path
+        coupling = 0.3 - 0.7im
+        scaled_half = coupling * adjoint_half
+        compared = 0
+        for sector in Telum.sector_slots(adjoint_half)
+            Telum.is_sector_defined(adjoint_half, sector) || continue
+            @test BUG._sector_block(scaled_half, sector) ≈
+                  coupling .* BUG._sector_block(adjoint_half, sector)
+            compared += 1
+        end
+        @test compared > 0
     end
 
     @testset "OS-U3: trace, Hermiticity, positivity" begin
