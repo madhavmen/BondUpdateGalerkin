@@ -16,7 +16,10 @@
 #     has room, while the state is cut to maxdim; the factor 1.2 against 2d;
 #   - the adaptive (holdout-certified) expansion, orders 2 and 3: every bond admits at most its
 #     share of the room, and the frames stay within the ceilings;
-#   - an unknown rule, and a factor without a per-bond rule or not above 1, are refused.
+#   - a factor below 1 under `:bond` (0.8, 0.6, orders 1-2): frames within ceil(f d D_b), still
+#     widening, D_stage no wider than at the default factor;
+#   - an unknown rule, and a factor without a per-bond rule or one that cannot widen the bond
+#     (f*d <= 1 under :bond, f <= 1 under :bond_strict), are refused.
 
 using Test, LinearAlgebra
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB
@@ -164,6 +167,22 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         end
     end
 
+    @testset "bond_ceiling_factor below 1 under :bond: every frame within ceil(f*d*D_b)" begin
+        # f*d*D_b exceeds D_b once f > 1/d, so 0.8 and 0.6 still leave room at d = 2
+        @test bond_work_ceilings([1, 5, 10, 65], 2, 1024; factor = 0.8) == [2, 8, 16, 104]
+        @test bond_work_ceilings([1, 5, 10, 65], 2, 1024; factor = 0.6) == [2, 6, 12, 78]
+        for factor in (0.8, 0.6), order in (1, 2)
+            low_ceilings = bond_work_ceilings(start_bonds, site_dim, 64; factor = factor)
+            @test all(low_ceilings .> start_bonds)            # fixture guard: room at every bond
+            default_factor = ceiling_step(; order = order)
+            low = ceiling_step(; order = order, bond_ceiling_factor = factor)
+            @test all(low.widths .<= low_ceilings)
+            @test all(bond_dims(low.state) .<= low_ceilings)
+            @test any(low.widths .> start_bonds)              # the frames still widen
+            @test low.stage <= default_factor.stage
+        end
+    end
+
     @testset "2D_b frame cap and ceil(1.2D_root) Galerkin input cap" begin
         @test bond_frame_root_ceilings([1, 5, 10, 65], 1024, 2) == [2, 6, 20, 130]
         @test bond_frame_root_ceilings([1, 5, 10, 65], 1024, 3) == [2, 10, 12, 130]
@@ -219,8 +238,10 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
             keywords...,
         )
         @test_throws ArgumentError refused(; work_ceiling_rule = :site)
-        # a factor needs a per-bond rule to scale, and must widen the bond
+        # a factor needs a per-bond rule to scale, and must widen the bond: f*d > 1 under :bond
+        # (f*d*D_b), f > 1 under :bond_strict (f*D_b)
         @test_throws ArgumentError refused(; work_ceiling_rule = :maxdim, bond_ceiling_factor = 1.2)
-        @test_throws ArgumentError refused(; work_ceiling_rule = :bond, bond_ceiling_factor = 1.0)
+        @test_throws ArgumentError refused(; work_ceiling_rule = :bond, bond_ceiling_factor = 0.5)
+        @test_throws ArgumentError refused(; work_ceiling_rule = :bond_strict, bond_ceiling_factor = 1.0)
     end
 end

@@ -10,13 +10,30 @@ rows across sectors), and the SVD (`:svd`) under SU(2):
 
 | `mode` | probes and kept rank | certificate |
 |---|---|---|
-| `:rank_adaptive` (default) | the minimal rank from a pilot sketch of `rank_initial_width` columns (doubled on failure), every candidate rank from one factorisation of it, confirmed on an independent holdout of `holdout_width` columns and a second fresh one | independent holdout |
+| `:fixed` (default) | `fixed_width` columns (the oversampling, default 4), the `fixed_rank` strongest kept (the retention, default 2) | none |
+| `:rank_adaptive` | the minimal rank from a pilot sketch of `rank_initial_width` columns (doubled on failure by a nested extension: the sketched columns are kept, only the new ones are drawn and streamed through the MPO), every candidate rank from one factorisation of it, confirmed on an independent holdout of `holdout_width` columns and a second fresh one | independent holdout |
 | `:adaptive` | incremental sketches grown until an independent holdout of `holdout_width` columns passes; a block over the work ceiling keeps its first sectors in storage order | independent holdout |
-| `:fixed` | `fixed_width` columns (the oversampling), the `fixed_rank` strongest kept (the retention) | none (fixed baseline) |
 
-The default `:rank_adaptive` is the holdout-certified ranked RSVD every benchmark since 2026-11-28
-runs. `krylov_mode` picks the local Krylov recurrence and `krylov_fixed_depth` caps its depth
-(`Core/RankAdaptation/README.md`).
+The defaults (`:fixed`, 4 columns, 2 kept, `krylov_fixed_depth = 2`) are the fastest setting at
+matched error measured on the XX chain (December 2026). Sketch width, retention and Krylov depth
+are tuning parameters per problem; `mode = :rank_adaptive, krylov_fixed_depth = 0` is the
+holdout-certified selection the benchmarks of 2026-11-28 to 2026-12-24 ran. `krylov_mode` picks
+the local Krylov recurrence and `krylov_fixed_depth` caps its depth (`Core/RankAdaptation/README.md`).
+
+### Choosing W (`fixed_width`), R (`fixed_rank`) and K (`krylov_fixed_depth`) per problem
+
+A chain cut at `K` vectors leaves a global frame error of order `h^K`, whatever the BUG order.
+`K` therefore suits a problem when its chains mostly stop on their tolerance before `K`; the
+`bond_log` shows the cut chains (`workcap`, `:krylov` in `unmet`). W and R matter when the
+frames must grow by more than R directions per bond and step.
+
+| problem | W, R, K | why | evidence |
+|---|---|---|---|
+| XX / XXZ chains (MPS, U(1), h ≤ 0.2) | 4, 2, 2 (the defaults) | fastest at matched error; BUG p keeps its rate p + 1, and K = 0 gives the same errors | paper-v12 pxews 18926363; paper-v14 pxorder14; paper-v15 pxk0 18968894 |
+| periodic 2D heat (QTT, h Λ = 5 to 200) | 4, 2, 0 | stiff: at K = 2 the cut binds on 10 to 18 bonds per step and every BUG order converges at rate 2 (K = 4: rate 4.5 to 4.9); K = 0 restores the certified selection's errors. A wider sketch helps only 1.5 to 3x at K = 2, and the rank never grows past the initial one | paper-v15 pdheat15 18961930 |
+| Gross-Pitaevskii, Heston | not measured with these settings | their Laplacian makes them stiff like heat, so K = 0 is the cautious choice until measured | none |
+
+The paper drivers record the setting they run in `paper/common/bug_options.jl` (`PROBLEM_VARIANTS`).
 
 ## Call path
 

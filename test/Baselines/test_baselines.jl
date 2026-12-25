@@ -48,6 +48,126 @@ sz_profile(psi) = real.(magnetisation(copy(psi))) ./ real(overlap(psi, psi))
         end
     end
 
+    @testset "one-site CBE-TDVP on the XX chain against free fermions" begin
+        # From the Neel product state (every bond 1) a one-site update alone cannot open a bond, so
+        # the bond expansion supplies every direction. Error at T = 0.4 for two steps; the
+        # projector splitting is exact once the bonds are complete, so the order is only read
+        # off an error above roundoff.
+        set_symmetry!(:U1)
+        clear_fusion_cache!()
+        chain_length, final_time = 8, 0.4
+        hamiltonian = xxz_mpo(chain_length; J = 1.0, delta = 0.0)
+        exact_sz = xx_free_fermion_sz(chain_length, final_time; J = 1.0, occupied = 1:2:chain_length)
+        function neel_run(step_size)
+            psi = neel_state(chain_length)
+            random_stream = Random.MersenneTwister(1)
+            first_bond = 0
+            for step = 1:round(Int, final_time / step_size)
+                info = tdvp1_cbe_step!(
+                    psi,
+                    hamiltonian,
+                    ComplexF64(-im * step_size);
+                    maxdim = 16,
+                    trunc_thresh = 1e-12,
+                    tol_basis = 1e-10,
+                    rng = random_stream,
+                )
+                step == 1 && (first_bond = info.max_bond)
+            end
+            return (
+                error = maximum(abs.(sz_profile(psi) .- exact_sz)),
+                norm_drift = abs(real(overlap(psi, psi)) - 1),
+                first_bond = first_bond,
+            )
+        end
+        coarse, fine = neel_run(0.1), neel_run(0.05)
+        println("CBE1-XX dt=0.1 ", coarse, " dt=0.05 ", fine)
+        @test coarse.first_bond > 1 && fine.first_bond > 1
+        @test fine.error <= 1e-3
+        @test fine.norm_drift <= 1e-8
+        @test coarse.error < 1e-8 || coarse.error / fine.error >= 2.5
+    end
+
+    @testset "one-site CBE-TDVP with the reference's 1.1 D expansion growth" begin
+        # expansion_growth = g holds each expansion of a bond D_b wide to max(ceil(g D_b), D_b + 1).
+        # A bond is expanded once per half-sweep, so after one step no expansion is wider than
+        # bound(bound(M)) for the widest bond M before the step. From the same state the default
+        # (fill to the 1.2 d D_b ceiling) must expand wider, which shows the keyword reaches the
+        # expansion; the capped run is still graded against free fermions.
+        set_symmetry!(:U1)
+        clear_fusion_cache!()
+        chain_length, step_size, final_time, growth = 8, 0.05, 0.4, 1.1
+        hamiltonian = xxz_mpo(chain_length; J = 1.0, delta = 0.0)
+        growth_bound(width) = max(ceil(Int, round(growth * width; digits = 9)), width + 1)
+        cbe_step!(psi, random_stream; keywords...) = tdvp1_cbe_step!(
+            psi,
+            hamiltonian,
+            ComplexF64(-im * step_size);
+            maxdim = 16,
+            trunc_thresh = 1e-12,
+            tol_basis = 1e-10,
+            rng = random_stream,
+            keywords...,
+        )
+        @test_throws ArgumentError cbe_step!(neel_state(chain_length), Random.MersenneTwister(3); expansion_growth = 1.0)
+
+        psi = neel_state(chain_length)
+        random_stream = Random.MersenneTwister(3)
+        for _ = 1:round(Int, final_time / step_size)
+            widest_before = maximum(bond_dims(psi))
+            info = cbe_step!(psi, random_stream; expansion_growth = growth)
+            @test info.max_expanded <= growth_bound(growth_bound(widest_before))
+        end
+        exact_sz = xx_free_fermion_sz(chain_length, final_time; J = 1.0, occupied = 1:2:chain_length)
+        capped_error = maximum(abs.(sz_profile(psi) .- exact_sz))
+
+        # one step from a state whose bonds are a few wide, capped and uncapped
+        start = neel_state(chain_length)
+        warmup_stream = Random.MersenneTwister(4)
+        for _ = 1:3
+            cbe_step!(start, warmup_stream)
+        end
+        widest_start = maximum(bond_dims(start))
+        capped = cbe_step!(copy(start), Random.MersenneTwister(5); expansion_growth = growth)
+        uncapped = cbe_step!(copy(start), Random.MersenneTwister(5))
+        println(
+            "CBE1-GROWTH error=", capped_error, " widest_start=", widest_start,
+            " capped_expanded=", capped.max_expanded, " uncapped_expanded=", uncapped.max_expanded,
+        )
+        @test capped.max_expanded <= growth_bound(growth_bound(widest_start))
+        @test uncapped.max_expanded > capped.max_expanded
+        @test capped_error <= 1e-3
+    end
+
+    @testset "one-site CBE-TDVP on the Heisenberg chain against the dense exponential" begin
+        # Interacting (Delta = 1), so no free-fermion shortcut: the dense propagator of the same
+        # Hamiltonian; phase-free state error at T = 0.3, complete bonds allowed (maxdim 8).
+        set_symmetry!(:U1)
+        clear_fusion_cache!()
+        chain_length, step_size, final_time = 6, 0.05, 0.3
+        hamiltonian = xxz_mpo(chain_length; J = 1.0, delta = 1.0)
+        psi = neel_state(chain_length)
+        initial = dense_state(psi)
+        random_stream = Random.MersenneTwister(2)
+        for _ = 1:round(Int, final_time / step_size)
+            tdvp1_cbe_step!(
+                psi,
+                hamiltonian,
+                ComplexF64(-im * step_size);
+                maxdim = 8,
+                trunc_thresh = 1e-12,
+                tol_basis = 1e-10,
+                rng = random_stream,
+            )
+        end
+        exact = dense_exact_propagate(dense_heisenberg(chain_length; J = 1.0, delta = 1.0), initial, final_time)
+        evolved = dense_state(psi)
+        fidelity = abs(dot(exact, evolved)) / (norm(exact) * norm(evolved))
+        state_error = sqrt(max(2 * (1 - fidelity), 0.0))
+        println("CBE1-HEIS state_error=", state_error)
+        @test state_error <= 1e-3
+    end
+
     @testset "QTT TDVP2 at full rank is the exact flow" begin
         set_symmetry!(:none)
         clear_fusion_cache!()

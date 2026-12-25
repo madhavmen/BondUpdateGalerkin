@@ -22,9 +22,11 @@ The order-`p` step (`order = p`) closes the frames under the frontier Krylov vec
 ## Controlled bond expansion
 
 The directions a bond needs are the leading left singular vectors of the projected two-site
-action `P_perp A Theta`. The default expansion (`DDQRExpansion`) sketches this action with a
-Gaussian test matrix, `P_perp A Theta Omega`, using one fixed random stream per step, and accepts
-the sketch only when a residual test bounds what it misses by the bond's share of `tol_basis`.
+action `P_perp A Theta`. The expansion (`DDQRExpansion`) sketches this action with a Gaussian
+test matrix, `P_perp A Theta Omega`, using one fixed random stream per step. By default it keeps
+the strongest `fixed_rank` directions of a `fixed_width`-column sketch (`mode = :fixed`, a
+tuning parameter per problem); `mode = :rank_adaptive` or `:adaptive` instead accept the sketch
+only when an independent residual test bounds what it misses by the bond's share of `tol_basis`.
 `exact = true` forms the full projected action instead (the reference arm).
 
 ## Quantics tensor trains

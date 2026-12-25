@@ -85,12 +85,19 @@ function _resolve_step_options(
             "work_ceiling_rule must be :maxdim, :bond, :bond_strict or :frame_root, got $work_ceiling_rule",
         ),
     )
+    # A factor must let a frame widen past its bond: under `:bond` it multiplies d*D_b
+    # (`bond_work_ceilings`), so f*d > 1 suffices; `:bond_strict` and `:frame_root` scale D_b alone.
+    widening_threshold = work_ceiling_rule === :bond ? 1 / local_dim(psi) : 1.0
     bond_ceiling_factor == 0 ||
-        (bond_ceiling_factor > 1 && work_ceiling_rule in (:bond, :bond_strict, :frame_root)) ||
+        (
+            bond_ceiling_factor > widening_threshold &&
+            work_ceiling_rule in (:bond, :bond_strict, :frame_root)
+        ) ||
         throw(
             ArgumentError(
-                "bond_ceiling_factor must be 0, or > 1 with work_ceiling_rule = :bond, got " *
-                "$bond_ceiling_factor with :$work_ceiling_rule",
+                "bond_ceiling_factor must be 0, or > 1/d with work_ceiling_rule = :bond " *
+                "(> 1 with :bond_strict or :frame_root), got $bond_ceiling_factor with " *
+                ":$work_ceiling_rule",
             ),
         )
     root_ceiling_factor > 1 || throw(ArgumentError("root_ceiling_factor must exceed one"))

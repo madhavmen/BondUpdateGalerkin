@@ -59,17 +59,18 @@ end
 
 ## Defaults of `cbe_bug_step!`
 
-The defaults are the settings every benchmark since 2026-11-28 runs (U(1) XX domain wall and the
-2D heat equation, against the exact solutions and TDVP2; `benchmarks/`, CHANGELOG):
+The bond expansion and Krylov defaults are the fastest setting at matched error measured on the
+U(1) XX domain wall against the exact free-fermion solution, TDVP2 and one-site CBE-TDVP (December
+2026, CHANGELOG); the other defaults are the settings every benchmark since 2026-11-28 runs:
 
 | setting | default | alternative |
 |---|---|---|
-| bond expansion | `DDQRExpansion(mode = :rank_adaptive)`: the randomised SVD of the double-discarded complement, ranked by one rank-revealing QR per sector (`rank_selection = :auto`; SVD under SU(2)), the smallest rank an independent holdout sketch accepts | `mode = :adaptive` (incremental sketches, independent holdout); `mode = :fixed` with `fixed_width` columns (oversampling) and `fixed_rank` kept (retention), no holdout; `rank_selection = :svd` (every rank pick by SVD) |
-| local Krylov stage | the residual-weighted adaptive chain (`krylov_mode = :auto`: Lanczos on a Hermitian step, Arnoldi with `hermitian = false`), its directions ranked by step weight and kept to `krylov_rank_tol = tol_basis` (`nothing`) | `krylov_rank_tol = 0` (appended in chain order); `:lanczos`, `:arnoldi`; `krylov_fixed_depth = N` (stop at the tolerance or after `N` vectors, whichever first) |
+| bond expansion | `DDQRExpansion()` = `mode = :fixed`, `fixed_width = 4`, `fixed_rank = 2`: a 4-column Gaussian sketch of the double-discarded complement, its 2 strongest directions kept per bond and side, ranked by one rank-revealing QR per sector (`rank_selection = :auto`; SVD under SU(2)), no holdout. Width and retention are tuning parameters per problem | `mode = :rank_adaptive` (the smallest rank an independent holdout sketch accepts; set `krylov_fixed_depth = 0` with it for the fully certified step); `mode = :adaptive` (incremental sketches, independent holdout); `rank_selection = :svd` (every rank pick by SVD) |
+| local Krylov stage | the residual-weighted chain (`krylov_mode = :auto`: Lanczos on a Hermitian step, Arnoldi with `hermitian = false`), stopped at its tolerance or after `krylov_fixed_depth = 2` vectors, whichever first (the depth is a tuning parameter per problem), its directions ranked by step weight and kept to `krylov_rank_tol = tol_basis` (`nothing`) | `krylov_fixed_depth = 0` (the tolerance only); `krylov_rank_tol = 0` (appended in chain order); `:lanczos`, `:arnoldi` |
 | factorisation | `factorization = :auto`: sectorwise rank-revealing QR for every split and rank decision of the step (SVD under SU(2)) | `:svd` |
 | work ceiling | `work_ceiling_rule = :bond`, `bond_ceiling_factor = 1.2 max(1, p - 1)` at order `p` (1.2 up to order 2, 2.4 at 3, 3.6 at 4): frames up to `min(ceil(f d D_b), d*maxdim)`, of which the bond expansion may fill half the room above `D_b` | `:maxdim` (one ceiling `d*maxdim`), `:bond_strict`, `:frame_root` |
 
-`:fixed` has no independent certificate. Pass `hermitian = false` for every non-Hermitian generator (it selects Arnoldi in both the frames
+`:fixed` has no independent certificate, and a chain cut at `krylov_fixed_depth` reports the weight it left, so with the defaults `tol_basis` is a target rather than a guarantee. Pass `hermitian = false` for every non-Hermitian generator (it selects Arnoldi in both the frames
 and the root). The per-bond cap starves the first step from a product state on a bulk quench (a
 Neel state) and leaves a bond at `maxdim` no room; use `work_ceiling_rule = :maxdim` there.
 

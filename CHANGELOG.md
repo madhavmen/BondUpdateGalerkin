@@ -5,9 +5,98 @@ minor version may change the public API.
 
 ## Unreleased
 
+### Changed (numerical: new defaults, USER 12-25)
+
+- `DDQRExpansion()` is `mode = :fixed`, `fixed_width = 4`, `fixed_rank = 2`,
+  `krylov_fixed_depth = 2` (was `:rank_adaptive`, `fixed_width = 8`, `fixed_rank = 0`,
+  `krylov_fixed_depth = 0`). Each bond expansion keeps the 2 strongest directions of a 4-column
+  sketch of the double-discarded complement (RRQR ranking, SVD under SU(2)) without a holdout,
+  and each local Krylov chain stops at its tolerance or after 2 vectors, whichever comes first.
+  The integrator, its order, the root solve, the truncation and the gauge are unchanged. Sketch
+  width, retention and depth are tuning parameters per problem: a stiff generator needs
+  `krylov_fixed_depth = 0` (the chain stops at its tolerance only), because the depth cap leaves
+  an O(h^2) frame error whatever the order (heat equation, paper-v15 pdheat15 18961930; the QTT
+  exponential-root test `test_nonlinear_step.jl` measured 1.1e-5 against 1e-6 at depth 2 and now
+  sets depth 0). `src/BUG/Randomised/README.md` lists the setting per problem with its reason;
+  the paper's heat drivers run W 4, R 2, K 0 (`PROBLEM_VARIANTS`, `paper/common/bug_options.jl`),
+  the XX drivers the defaults. With these defaults `tol_basis`
+  is a target, not a certificate: the fixed selection is not checked against a holdout, and a
+  chain cut at the depth reports the tolerance as unmet. `mode = :rank_adaptive,
+  krylov_fixed_depth = 0` is the previous default; `:adaptive` and the residual-only chain are
+  still available. Motivation, XX domain wall against exact free fermions (L = 30, T = 30,
+  truncation 1e-12, basis tolerance 1e-10; paper-v12 pxews 18926363, one thread, th-cl-hua):
+  at maxdim 120 BUG2 reaches a largest trajectory error of 5e-5 in 350 s with the new defaults,
+  against 696 s with the previous ones, 1284 s for one-site CBE-TDVP and 1520 s for TDVP2
+  (2e-5: 464 / 948 / 2024 / 2040 s). Once a bond sits at its work ceiling the holdout-validated
+  selection cannot meet `tol_basis` and widened to the ceiling for nothing, and a chain beyond
+  `[K, H K]` mostly refined terms below the step's local error. Seeded results of every default
+  step change. Tests that pin the earlier method (the b155550 fixtures, the frontier ceiling skip,
+  the RRQR accuracy cases) name it explicitly.
+- `tdvp1_cbe_step!` defaults to `expansion = default_tdvp1_expansion()` =
+  `DDQRExpansion(mode = :fixed, fixed_width = 8, fixed_rank = 4)` (was the BUG default) and
+  `reorth = false` (was `true`). On the XX domain wall (L = 30, h = 0.05, T = 30; paper-v13
+  job 18956451) the fixed sketch and the holdout-ranked expansion reach the same largest
+  error (6.88e-5 at maxdim 80 and 120), and reorthogonalisation leaves it unchanged to nine digits
+  at 1.6 times the wall time (maxdim 120: 893 s without, 1430 s with; TDVP2 1226 s at 5.2e-5).
+
+### Fixed (keyword check only: every previously accepted setting runs unchanged)
+
+- `cbe_bug_step!` refused `bond_ceiling_factor <= 1` under `work_ceiling_rule = :bond`, a check
+  left from 471d98c, when the per-bond ceiling was `min(ceil(f D_b), maxdim)` and `f > 1` was the
+  condition for a frame to widen at all. The `:bond` ceiling has since been
+  `min(ceil(f d D_b), d maxdim)`, which widens the bond for any `f > 1/d`, so that is now the check
+  (`:bond_strict` and `:frame_root`, which scale `D_b` alone, still need `f > 1`). Found by the
+  USER 12-24 BUG1 expansion study, whose ceiling arms 0.8 and 0.6 (frames up to 192 / 144 at
+  `D_b = 120`) were refused in the smoke job (18919835).
+
+### Added (baseline, default off: no numerical change)
+
+- `tdvp1_cbe_step!(...; expansion_growth = g)` additionally holds each bond expansion of a bond
+  `D_b` wide to `max(ceil(g D_b), D_b + 1)`, the reference CBE-TDVP's `D + D~` with `D~ ~ D/10` at
+  `g = 1.1` (Li, Gleis and von Delft). The default `nothing` keeps filling the BUG's
+  `1.2 d D_b` work ceiling. Motivation: in the XX domain wall at L = 30, maxdim 120 the uncapped
+  expansion widened every bond to 228-240, so the one-site tensor was as large as TDVP2's two-site
+  tensor and the method was no cheaper than TDVP2. The rank-adaptive CBE's probe still widens up
+  to the capped ceiling, so the probe count is reduced only through the smaller ceiling.
+
+### Performance (structural: the evolved state is unchanged)
+
+- `tdvp1_cbe_step!` builds each backward zero-site operator from the two bond environments the
+  sweep already computes: the push of the new site tensor, which the sweep then retags and reuses
+  for the next bond, and the push that fed the forward update. Previously `zero_site_h` rebuilt
+  both, so each bond made four environment contractions where TDVP2 makes one. The contractions
+  and their inputs are unchanged; only the bra and ket link tags of the reused left (right)
+  environment are renamed afterwards (`_retag_link`). Verified: the TDVP1-CBE order scan (L = 12,
+  two tolerance tiers, holdout-ranked and fixed expansion, h = 0.2 ... 0.00625; paper-v13 pxbit13
+  18956449) reproduces all 24 final and largest errors of the earlier code (v12 pxorder1) to every
+  printed digit, and the suite passes (7345 / 7345, pxsuite13 18956450).
+- The order-p closure skips the CBE and the local Krylov stage of a frontier bond whose frame is
+  already at its work ceiling (`_frame_at_ceiling`). Neither stage can change such a frame (the
+  CBE returns before drawing a probe, the Krylov stage has no room to append), so the frames, the
+  random stream and the state are those of the full sweep. The bond reports the verdict the chain
+  gave it (work limited, Krylov unmet), without a Krylov residual; its `bond_log` entry carries
+  `at_ceiling = true`. Motivation: in the XX domain wall at L = 30, maxdim 120 (BUG2, pxdiag
+  18908033), 12 of the 13-14 enriched frontier bonds per sweep were at the ceiling, added nothing,
+  and spent 72 of the 78-84 closure one-site applications plus one environment build each.
+  Measured on the same setting with the skip on and off in one job (pxdiag8 18908277, steps 2-4):
+  closure one-site applications 84 -> 6-12, closure 2.4-3.1 s -> 1.65-1.77 s per step, step
+  6.15 s -> 5.21 s (mean), final magnetisation identical to all printed digits.
+
+### Changed (numerical: seeded `:rank_adaptive` results change, their distribution does not)
+
+- `DDQRExpansion(mode = :rank_adaptive)` widens its sketch by nested extension: a failed holdout
+  keeps the projected sketch of the columns already streamed and draws only the new ones
+  (`_dd_probe(...; nested_from)`, per sector the allotment of the wider width minus that of the
+  narrower). A bond that needs 4 -> 8 -> 16 columns streams 16 of them through the MPO instead of
+  28; the joined probe has the distribution of one fresh draw of the wider width, and the holdouts
+  stay fresh per attempt. Motivation: the BUG1 profile at L = 30, maxdim 120 (pxprof 18906981)
+  spent 57% of its samples in `dd_cbe_expand`. When every sector is already sketched to its full
+  discarded dimension, the attempt re-validates on fresh holdouts and a failure is reported as
+  unmet (formerly an equivalent sketch was redrawn). `:adaptive` and `:fixed` are unchanged.
+
 ### Removed (USER 12-04: only the listed CBE and Krylov options remain)
 
-- The randomised CBE keeps three modes: `:rank_adaptive` (default) and `:adaptive`, both certified
+- The randomised CBE keeps three modes: `:rank_adaptive` (default until 12-25) and `:adaptive`, both certified
   on an independent holdout (`rank_initial_width`, `holdout_width`), and `:fixed` (`fixed_width`
   columns of oversampling, `fixed_rank` kept); `rank_selection` (RRQR, SVD under SU(2)) stays.
   Removed: `mode = :rank_tail` and `:rank_fast`, `tail_factor`, `rank_floor`,

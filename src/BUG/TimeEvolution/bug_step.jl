@@ -12,7 +12,8 @@ Keywords: `tol_basis` (its local Krylov share separately: `tol_krylov`), `tol_tr
 `order` (temporal order `p`, see `Core/RankAdaptation/krylov_closure_loop.jl`); `root` (the Galerkin
 bond, default `L/2`); `reorth` (re-orthogonalisation in the root solve); `expansion` (the
 basis-selection strategy of both half-sweeps and the frontier sweeps, a `BasisExpansion`;
-default `DDQRExpansion()`, the DD-projected, MPO-streamed, QR-only CBE); `factorization`, every
+default `DDQRExpansion()`, the DD-projected, MPO-streamed, QR-only CBE with a fixed sketch and a
+capped Krylov depth, tuned per problem by its fields); `factorization`, every
 split, orthonormalisation and rank decision of the step (`FACTORIZATIONS`, `sector_qr.jl`): `:auto`
 (default) the sectorwise rank-revealing QR, the SVD under SU(2); `:svd` the former SVD step.
 """
@@ -75,12 +76,12 @@ function _cbe_bug_step!(
     # `min(ceil(f*d*D_b), d*maxdim)` at bond `b`, from its dimension at the start of the step
     # (`bond_work_ceilings`), `f = bond_ceiling_factor`; `nothing` is the order's factor
     # `default_bond_ceiling_factor(order)`, `1.2 max(1, order - 1)` (1.2 up to order 2, the XX
-    # default), an explicit `0` is `min(2*d*D_b, d*maxdim)`. The bond
+    # default), an explicit `0` is `min(2*d*D_b, d*maxdim)`; any `f > 1/d` widens the bond. The bond
     # expansion fills at most half the room above `D_b` (`expansion_ceiling`); the Krylov stage
     # and the closure frontiers get the rest.
     # `:maxdim`: one ceiling `max(d*maxdim, d*D_max)` for every bond (`work_ceiling`).
     # This cap is on DD/Krylov/closure working frames, not a truncation accuracy target.
-    # `:bond_strict` enforces min(ceil(f*D_b), maxdim), WITHOUT the physical d.
+    # `:bond_strict` enforces min(ceil(f*D_b), maxdim), WITHOUT the physical d, so it needs f > 1.
     # `:frame_root` distinguishes K/L frame growth (default 2*D_b) from
     # the *two input frames* of the root Galerkin solve (1.2*D_root).
     # A root cap is NOT merely a cap on the final root SVD rank.

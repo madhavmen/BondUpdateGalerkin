@@ -1,5 +1,5 @@
-# Paper driver, Figures 4-5 (QTT side): the periodic 2D heat equation, BUG orders 1-4 (engine
-# defaults, paper/common/bug_options.jl) and two-site TDVP, per diffusivity, grid and step.
+# Paper driver, Figures 4-5 (QTT side): the periodic 2D heat equation, BUG orders 1-4 (the heat
+# basis setting, paper/common/bug_options.jl) and two-site TDVP, per diffusivity, grid and step.
 #
 # Problem (§5.1): d_t u = A u, A = nu (L_x (x) I + I (x) L_y), the centred three-point Laplacian on
 #   the periodic square [-1, 1)^2 (length 2), N = 2^n points per axis, dx = 2 / N, grouped QTT
@@ -23,7 +23,9 @@
 # ENV: PH_OUT (required) PH_BITS ("8") PH_NUS ("1e-2") PH_INIT (multiscale) PH_T (1) PH_OBS (0.25)
 #      PH_METHODS ("bug1,bug2,bug3,bug4,tdvp2") PH_HS ("0.25,0.125") PH_TDVP_HS (= PH_HS)
 #      PH_TOL_BASIS (1e-6) PH_TOL_TRUNC (1e-8) PH_TDVP_TRUNC (1e-10) PH_TDVP_KRYLOV (1e-10)
-#      PH_MAXDIM (128) PH_VARIANTS ("default") PH_RUN_TIMEOUT (86400) PH_WARMUP (1)
+#      PH_MAXDIM (128) PH_VARIANTS (the heat setting `problem_variant(:heat)`, "fixed_cbe_w4_r2_k0":
+#      a capped Krylov chain costs this stiff problem its order, paper/common/bug_options.jl)
+#      PH_RUN_TIMEOUT (86400) PH_WARMUP (1)
 #      PH_TOL_SCALING (order | fixed: `qtt_bug_step!(tol_scaling)`; order multiplies BUG's tolerances by
 #      (h/0.1)^(p+1) for the order tests, fixed keeps them constant in h as TDVP2's are -- the timed
 #      comparisons, USER 12-03)
@@ -54,7 +56,7 @@ const TOL_TRUNC = parse(Float64, get(ENV, "PH_TOL_TRUNC", "1e-8"))
 const TDVP_TRUNC = parse(Float64, get(ENV, "PH_TDVP_TRUNC", "1e-10"))
 const TDVP_KRYLOV = parse(Float64, get(ENV, "PH_TDVP_KRYLOV", "1e-10"))
 const MAXDIM = parse(Int, get(ENV, "PH_MAXDIM", "128"))
-const VARIANTS = string_list("PH_VARIANTS", "default")
+const VARIANTS = string_list("PH_VARIANTS", problem_variant(:heat))   # K = 0, reason in bug_options.jl
 const RUN_TIMEOUT = parse(Float64, get(ENV, "PH_RUN_TIMEOUT", "86400"))
 const WARMUP = get(ENV, "PH_WARMUP", "1") == "1"
 const KRYLOV_MODE = paper_krylov_mode("PH_KRYLOV_MODE", "arnoldi")

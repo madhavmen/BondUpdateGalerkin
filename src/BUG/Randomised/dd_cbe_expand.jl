@@ -13,8 +13,9 @@ for `:right` (L-sweep). The other frame is returned unchanged.
 `mode` (`CBE_MODES`) picks the selection. `:adaptive`: rank comes from the QR, the probe width from
 [`_dd_controller`](@ref), which widens the probe until an independent holdout of `holdout_width`
 columns finds the rest within the side's share of `tol_basis`. `:rank_adaptive`: the smallest rank
-of one ranked sketch (from `rank_initial_width` columns, doubled on failure) that an independent
-holdout accepts, confirmed on a second fresh holdout. `:fixed`: `fixed_width` columns, the
+of one ranked sketch (from `rank_initial_width` columns, doubled on failure by nested extension:
+the columns already sketched are kept and only the new ones are drawn and streamed) that an
+independent holdout accepts, confirmed on a second fresh holdout. `:fixed`: `fixed_width` columns, the
 `fixed_rank` strongest directions kept, no validation. Without an allocation (`alloc === nothing`),
 or for the deterministic reference `exact = true` (the complete DD-projected probe), the numerical
 rank alone stops the search. Retained directions are bounded by the local room and the work
@@ -123,11 +124,55 @@ function dd_cbe_expand(
         width = min(maxprobe, max(rank_initial_width, 2))
         width <= 0 && return (nothing, 0)
         best = nothing
+        # Nested sketches: a widened attempt keeps the projected sketch of the columns already
+        # streamed and adds only the new ones (`_dd_probe(...; nested_from)`), so a bond that
+        # needs 4 -> 8 -> 16 columns streams 16 of them through the MPO, not 28. The joined probe
+        # has the distribution of one fresh draw of the wider width, and the holdouts below stay
+        # fresh per attempt, so candidates and validation still never share a Gaussian draw.
+        projected_sketch, sketched_width = nothing, 0
         for _attempt = 1:12
-            Om = draw(width, nothing)
-            Om === nothing && return (best, best === nothing ? 0 : leg_dim(best, fl))
-            ledger === nothing || (ledger.n_probes += leg_dim(Om, wleg))
-            Y = TLArray(project(sketch(Om)))
+            if width > sketched_width
+                extension = _dd_probe(
+                    opp,
+                    oside,
+                    width;
+                    rng = rng,
+                    nested_from = sketched_width,
+                    kc = kc,
+                )
+                if extension === nothing
+                    projected_sketch === nothing &&
+                        return (best, best === nothing ? 0 : leg_dim(best, fl))
+                    # Every sector is already sketched to its full discarded dimension: no wider
+                    # probe exists, so this attempt re-validates the same sketch on fresh holdouts
+                    # and a failure is reported as unmet.
+                    width = maxprobe = sketched_width
+                else
+                    ledger === nothing || (ledger.n_probes += leg_dim(extension, wleg))
+                    new_columns = TLArray(project(sketch(extension)))
+                    # A sketch carries its probe width on the frame's growing leg `fl` (`wleg` is
+                    # the width leg of the probe, in the opposite frame's layout).
+                    projected_sketch =
+                        projected_sketch === nothing ? new_columns :
+                        TLArray(
+                            oplus(
+                                [
+                                    projected_sketch,
+                                    TLArray(
+                                        setitag(
+                                            new_columns,
+                                            fl,
+                                            Telum.inds(projected_sketch)[fl].itags,
+                                        ),
+                                    ),
+                                ],
+                                (fl,),
+                            ),
+                        )
+                    sketched_width = width
+                end
+            end
+            Y = projected_sketch
             norm(Y) <= _CBE_EPS && return (nothing, 0)
             # The full discarded-space matrix is never formed. Reuse this same
             # MPO sketch for EVERY candidate DD rank during binary search.

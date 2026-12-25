@@ -33,7 +33,12 @@ step_status(info) = hasproperty(info, :ledger) ? String(budget_status(info.ledge
 # selection, `:auto` Lanczos, the per-bond 1.2 d D_b cap) replaced them: the frozen runs are
 # a regression of THIS method, so it is named explicitly.
 const FROZEN_DEFAULTS = (
-    expansion = DDQRExpansion(mode = :adaptive, fixed_width = 0, krylov_mode = :arnoldi),
+    expansion = DDQRExpansion(
+        mode = :adaptive,
+        fixed_width = 0,
+        krylov_mode = :arnoldi,
+        krylov_fixed_depth = 0,              # the tolerance-only chain, before the depth cap
+    ),
     work_ceiling_rule = :maxdim,
     krylov_rank_tol = 0.0,                   # the sequential Krylov stage, before the ranked default
 )

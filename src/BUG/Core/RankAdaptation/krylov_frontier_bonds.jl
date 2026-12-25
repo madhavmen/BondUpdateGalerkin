@@ -237,6 +237,39 @@ function _frontier_expand(
     )
 end
 
+# Off only in the test that compares the skip with the stages it replaces.
+const _SKIP_FRAMES_AT_CEILING = Ref(true)
+
+"""
+    _frame_at_ceiling(width, workcap) -> Bool
+
+A frontier bond whose old frame is already `workcap` wide (`workcap > 0`). Neither enrichment
+stage can change such a frame: the CBE ([`expand_frame`](@ref)) has no room above the old rank and
+returns the old frames before it draws a probe, and `_krylov_enrich` returns its start frame
+(sequential: no room for the first direction; ranked: `_append_ranked` has no room); neither draws
+a random number. The frontier sweeps skip both stages there and keep the old frame, as on a quiet
+bond, so the step is unchanged. MEASURED (XX domain wall L = 30, maxdim 120, BUG2, pxdiag
+18908033): 12 of the 13-14 enriched bonds per closure sweep were at the ceiling and added nothing,
+but each built its one-site environment and ran 6 Lanczos applications (72 of the 78-84 closure
+applications per step). `_SKIP_FRAMES_AT_CEILING[] = false` runs the stages anyway.
+"""
+_frame_at_ceiling(width::Int, workcap::Int) =
+    _SKIP_FRAMES_AT_CEILING[] && workcap > 0 && width >= workcap
+
+"""
+    _record_frame_at_ceiling!(ledger) -> ledger
+
+The verdict of a skipped bond at the ceiling ([`_frame_at_ceiling`](@ref)): its leak is above its
+share and its frame cannot grow, so it is work limited and its Krylov check unmet, the verdict
+`_record_krylov!` gave every such bond when the chain still ran (pxdiag 18908033: all 36 capped
+frontier bonds of three steps reported `workcap`, `met = false`). No Krylov residual is measured.
+"""
+function _record_frame_at_ceiling!(ledger::AdaptiveLedger)
+    ledger.workcap_reached = true
+    _unmet!(ledger, :krylov)
+    return ledger
+end
+
 # Tag every bond entry a frontier sweep logged, after `_log_bond!` wrote it.
 _tag_last!(lg::AdaptiveLedger, extra::NamedTuple) =
     (lg.bond_log[end] = merge(lg.bond_log[end], extra); lg)

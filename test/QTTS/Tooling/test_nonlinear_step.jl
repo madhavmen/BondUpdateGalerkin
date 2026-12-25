@@ -88,6 +88,10 @@ rates(step_sizes, errors) = [
             maxdim = 64,
             tol_basis = 1e-8,
             tol_trunc = 1e-10,
+            # Stiff generator: the default Krylov depth cap (2) leaves an O(h^2) frame error
+            # (1.1e-5 here, whatever the order; paper-v15 heat scan 18961930), so this problem
+            # tunes the chain to stop at its tolerance only.
+            expansion = DDQRExpansion(krylov_fixed_depth = 0),
         )
         cores = qtt_cores(state)
         @test norm(qtt_values(cores, grid) - exact) / norm(exact) < 1e-6

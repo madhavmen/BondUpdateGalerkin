@@ -12,7 +12,8 @@
 #   3. perturbation test       at the middle site and the stage of largest operator amplification, a
 #      random unit centre perturbation R (fixed seeds): its local amplification ||exp(-h/2 F_1) R||;
 #      and end to end, psi + eps dpsi with dpsi = R in the mixed gauge (||dpsi|| = 1), through one
-#      complete TDVP2 step (truncation PA_PERTURB_TRUNC), one BUG step (order 2, engine defaults) and
+#      complete TDVP2 step (truncation PA_PERTURB_TRUNC), one BUG step (order 2, the heat basis setting
+#      of paper/common/bug_options.jl) and
 #      the exact propagator: ||step(psi + eps dpsi) - step(psi)|| / eps.
 # Item 4 (h_max, step count, cost, rank vs nu and N at fixed target error) comes from `heat2d.jl`
 # runs (Fig. 4c,d); the trajectory-wide observed A_max is in its steps.csv.
@@ -24,6 +25,7 @@
 
 include(joinpath(@__DIR__, "..", "..", "benchmarks", "QTTS", "common.jl"))
 include(joinpath(@__DIR__, "..", "common", "records.jl"))
+include(joinpath(@__DIR__, "..", "common", "bug_options.jl"))   # problem_variant(:heat)
 include(joinpath(@__DIR__, "heat_problem.jl"))
 using Printf, Random
 import BondUpdateGalerkin.Baselines: _eff1, _eff2, _dense_expv
@@ -209,7 +211,8 @@ for bits in BITS_LIST
                 sensitivity(stepper) = something(first(guarded(() -> difference(stepper))), Inf)
                 tdvp2 = sensitivity(psi -> qtt_tdvp2_step!(psi, flow, 0.0, step_size; maxdim = 4MAXDIM, tol_trunc = PERTURB_TRUNC, tol_krylov = KRYLOV_TOL))
                 bug = sensitivity(psi -> qtt_bug_step!(psi, flow, 0.0, step_size; order = 2, root = :exp, maxdim = 4MAXDIM, tol_basis = 1e-10, tol_trunc = PERTURB_TRUNC,
-                                                          expansion = DDQRExpansion(krylov_mode = :arnoldi)))   # heat: Arnoldi (USER 12-03)
+                                                          # the heat setting (K = 0) with Arnoldi (USER 12-03)
+                                                          bug_variant(problem_variant(:heat); krylov_mode = :arnoldi)...))
                 direction_field = qtt_values(direction, problem.grid)
                 exact = norm(exact_propagate(problem, nu, step_size, direction_field)) / norm(direction_field)
                 write_row(perturb_table, Dict{Symbol,Any}(

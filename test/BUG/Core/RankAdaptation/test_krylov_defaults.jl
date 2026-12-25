@@ -1,15 +1,16 @@
 # The defaults of `cbe_bug_step!` and the local Krylov recurrence that picks Lanczos or Arnoldi:
-#   - `DDQRExpansion()` is the holdout-certified ranked RSVD `:rank_adaptive` (the RRQR ranking)
-#     and `krylov_mode = :auto`, with no fixed Krylov depth;
+#   - `DDQRExpansion()` is the fixed sketch (`:fixed`, 4 columns, the 2 strongest kept by the
+#     RRQR ranking) and `krylov_mode = :auto`, with the Krylov depth capped at 2;
 #   - `resolve_krylov_recurrence`: `:auto` is Lanczos on a Hermitian step and Arnoldi otherwise, an
 #     explicit recurrence is kept, an unknown one refused; an unresolved `:auto` runs Arnoldi; only
 #     the three CBE modes and a nonnegative `krylov_fixed_depth` are accepted;
 #   - `_krylov_stop`, the stopping rule both recurrences share (the tolerance, or the fixed depth,
 #     whichever comes first);
 #   - the defaults reach the step: a default step is bitwise the explicit-Lanczos step, with
-#     `hermitian = false` bitwise the explicit-Arnoldi step, a fixed Krylov depth above every
-#     chain's depth bitwise the default, and every frame stays within the default per-bond ceiling
-#     `ceil(1.2 d D_b)`.
+#     `hermitian = false` bitwise the explicit-Arnoldi step, the default bitwise the explicitly
+#     spelled fixed-sketch step, a fixed Krylov depth above every chain's depth bitwise the
+#     tolerance-only chain (`krylov_fixed_depth = 0`), and every frame stays within the default
+#     per-bond ceiling `ceil(1.2 d D_b)`.
 # U(1) XX chain, L = 8; seconds.
 
 using Test, LinearAlgebra, Random
@@ -21,14 +22,14 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
 @testset "defaults and the local Krylov recurrence" begin
     @testset "DDQRExpansion defaults" begin
         default_policy = DDQRExpansion()
-        @test default_policy.mode === :rank_adaptive
+        @test default_policy.mode === :fixed
         @test default_policy.rank_selection === :auto
         @test default_policy.holdout_width == 4
-        @test default_policy.fixed_width == 8
+        @test (default_policy.fixed_width, default_policy.fixed_rank) == (4, 2)
         @test default_policy.krylov_mode === :auto
-        @test default_policy.krylov_fixed_depth == 0          # the adaptive stop
+        @test default_policy.krylov_fixed_depth == 2          # the tolerance or 2 vectors
         @test krylov_controls(default_policy).recurrence === :arnoldi   # unresolved: any generator
-        @test krylov_controls(default_policy).fixed_depth == 0
+        @test krylov_controls(default_policy).fixed_depth == 2
         # the depth cap reaches the chain's controls and survives the recurrence's resolution
         capped_policy = DDQRExpansion(krylov_fixed_depth = 6)
         @test krylov_controls(capped_policy).fixed_depth == 6
@@ -42,7 +43,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         @test resolve_krylov_recurrence(explicit_arnoldi, true) === explicit_arnoldi
         # every other field survives the resolution
         resolved = resolve_krylov_recurrence(DDQRExpansion(mode = :fixed, fixed_rank = 3), true)
-        @test (resolved.mode, resolved.fixed_width, resolved.fixed_rank) == (:fixed, 8, 3)
+        @test (resolved.mode, resolved.fixed_width, resolved.fixed_rank) == (:fixed, 4, 3)
         @test_throws ArgumentError resolve_krylov_recurrence(
             DDQRExpansion(krylov_mode = :gmres),
             true,
@@ -100,9 +101,22 @@ include(joinpath(@__DIR__, "..", "..", "..", "common", "dense_reference.jl"))
         @test norm(
             dense_state(non_hermitian_default.state) - dense_state(non_hermitian_arnoldi.state),
         ) == 0
-        # a depth cap no chain reaches: every chain stops at the tolerance, as the default's do
+        # the default is the fixed sketch and the depth cap spelled out
+        spelled_step = one_step(
+            expansion = DDQRExpansion(
+                mode = :fixed,
+                fixed_width = 4,
+                fixed_rank = 2,
+                krylov_fixed_depth = 2,
+            ),
+        )
+        @test norm(dense_state(default_step.state) - dense_state(spelled_step.state)) == 0
+        # a depth cap no chain reaches: every chain stops at the tolerance, as without a cap
+        tolerance_only_step = one_step(expansion = DDQRExpansion(krylov_fixed_depth = 0))
         loose_cap_step = one_step(expansion = DDQRExpansion(krylov_fixed_depth = 1000))
-        @test norm(dense_state(default_step.state) - dense_state(loose_cap_step.state)) == 0
+        @test norm(dense_state(tolerance_only_step.state) - dense_state(loose_cap_step.state)) == 0
+        # the defaults stay close to the tolerance-only chain on this step
+        @test norm(dense_state(default_step.state) - dense_state(tolerance_only_step.state)) < 1e-2
         # the default per-bond ceiling: every frame within min(ceil(1.2 d D_b), d*maxdim)
         ceilings = bond_work_ceilings(bond_dims(start_state), site_dim, 128; factor = 1.2)
         @test all(default_step.info.expanded .<= ceilings)

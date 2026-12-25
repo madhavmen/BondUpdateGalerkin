@@ -119,12 +119,18 @@ apply_root!(result_ref::Base.RefValue, core, op::RootOp) =
 # ── probes in the discarded space only ───────────────────────────────────────────────────
 
 """
-    _dd_probe(frame, side, column_budget; rng, boost, exact, kc) -> P^D Om, or nothing
+    _dd_probe(frame, side, column_budget; rng, boost, exact, nested_from, kc) -> P^D Om, or nothing
 
 A sector-graded Gaussian probe in `frame`'s layout with `column_budget` columns, drawn only in the
 discarded space: columns are allotted by each sector's discarded dimension, then the frame is
 projected out. `exact = true` projects the complete fused basis instead. Returns `nothing` when
-there is no discarded space.
+there is no discarded space, or when a nested extension has no column left to add.
+
+`nested_from > 0` draws the EXTENSION of an earlier probe of `nested_from` columns to
+`column_budget`: per sector, the allotment of `column_budget` minus that of `nested_from`
+(`_alloc_columns` is monotone in the budget). The columns are iid Gaussian, so the earlier probe
+joined with this extension along the width leg has the distribution of one fresh probe of
+`column_budget` columns, sector by sector.
 
 Unlike `sector_graded_sketch(...; comp_ratio = 1.0)`, a short complement is not topped up from the
 kept space.
@@ -136,6 +142,7 @@ function _dd_probe(
     rng::AbstractRNG,
     boost = nothing,
     exact::Bool = false,
+    nested_from::Int = 0,
     kc::KernelCounters = KernelCounters(),
 )
     # The two frame legs fused into the probe's rows: (link_l, site_l) or (site_r, link_r).
@@ -148,6 +155,11 @@ function _dd_probe(
         fused_basis
     else
         cols = _alloc_columns(dC, column_budget)
+        if nested_from > 0
+            # Only the columns the earlier probe of `nested_from` columns does not already hold.
+            earlier = _alloc_columns(dC, nested_from)
+            cols = Dict(charge => cols[charge] - earlier[charge] for charge in keys(cols))
+        end
         boost === nothing || _boost!(cols, boost, dC)
         _trim_per_sector(_randomize_like(fused_basis, rng), 3, cols)
     end

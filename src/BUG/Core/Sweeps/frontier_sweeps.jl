@@ -166,8 +166,16 @@ function _frontier_left(
         clock = _lap!(seconds, 1, clock)
         bl = AdaptiveLedger()
         quiet = indicator(alloc, leak[bond]) <= alloc.per_bond
+        at_ceiling = _frame_at_ceiling(leg_dim(old_frame, 3), _cap_at(workcap, bond))
         nrec, rclosed, rov, rdef = 0, false, 0.0, 0.0
-        Wi = if enrich && !quiet
+        Wi = if !enrich || quiet
+            nskip += 1
+            old_frame
+        elseif at_ceiling
+            # neither stage could grow this frame (`_frame_at_ceiling`): skip their work
+            _record_frame_at_ceiling!(bl)
+            old_frame
+        else
             ex = _frontier_expand(two_site_frame, mpo, bond, lch, rch, :left, ckw, bl, rng)
             # the next site projected onto the expansion's right directions: (link, b_ex)
             right_projected = contract(Fm[bond+1], (2, 3), ex.V_ex', (2, 3))
@@ -190,9 +198,6 @@ function _frontier_left(
             )
             _record_krylov!(bl, st, alloc)
             krylov_frame
-        else
-            nskip += 1
-            old_frame
         end
         clock = _lap!(seconds, 2, clock)
         Wn[bond] =
@@ -208,6 +213,7 @@ function _frontier_left(
             (
                 leak = indicator(alloc, leak[bond]),
                 skipped = quiet || !enrich,
+                at_ceiling = enrich && !quiet && at_ceiling,
                 added = nadd,
                 new_sectors = nsec,
                 width_before = leg_dim(old_frame, 3),
@@ -335,8 +341,16 @@ function _frontier_right(
         clock = _lap!(seconds, 1, clock)
         bl = AdaptiveLedger()
         quiet = indicator(alloc, leak[bond]) <= alloc.per_bond
+        at_ceiling = _frame_at_ceiling(leg_dim(old_frame, 1), _cap_at(workcap, bond))
         nrec, rclosed, rov, rdef = 0, false, 0.0, 0.0
-        Zj = if enrich && !quiet
+        Zj = if !enrich || quiet
+            nskip += 1
+            old_frame
+        elseif at_ceiling
+            # neither stage could grow this frame (`_frame_at_ceiling`): skip their work
+            _record_frame_at_ceiling!(bl)
+            old_frame
+        else
             ex = _frontier_expand(two_site_frame, mpo, bond, lch, rch, :right, ckw, bl, rng)
             # the previous site projected onto the expansion's left directions: (b_ex, link)
             left_projected = contract(ex.U_ex', (1, 2), Fm[bond], (1, 2))
@@ -359,9 +373,6 @@ function _frontier_right(
             )
             _record_krylov!(bl, st, alloc)
             krylov_frame
-        else
-            nskip += 1
-            old_frame
         end
         clock = _lap!(seconds, 2, clock)
         Zn[bond] =
@@ -377,6 +388,7 @@ function _frontier_right(
             (
                 leak = indicator(alloc, leak[bond]),
                 skipped = quiet || !enrich,
+                at_ceiling = enrich && !quiet && at_ceiling,
                 added = nadd,
                 new_sectors = nsec,
                 width_before = leg_dim(old_frame, 1),

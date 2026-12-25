@@ -8,13 +8,18 @@
 #     below the SVD's;
 #   - the step: the XX chain against the dense exp(-i t H) reference (U(1) and no symmetry), the
 #     default no less accurate than the SVD (`:svd`) in both ranked modes (`:rank_adaptive`,
-#     `:fixed`), and the free-fermion magnetisation; an unknown selection, and the removed
-#     `:rank_tail` mode, are refused.
+#     `:fixed`) and with the engine defaults (the 4-column, rank-2 fixed sketch, Krylov depth 2),
+#     and the free-fermion magnetisation; an unknown selection, and the removed
+#     `:rank_tail` mode, are refused;
+#   - the nested widening of `:rank_adaptive`: an extension probe (`_dd_probe(...; nested_from)`)
+#     joined to the narrow one has the per-sector columns of one fresh wide probe, and at a tight
+#     `tol_basis` the widening step matches the dense reference as well as `:adaptive`.
 # Seconds.
 
-using Test, LinearAlgebra, Random
+using Test, LinearAlgebra, Random, LurCGT, Telum
 using BondUpdateGalerkin.BUG, BondUpdateGalerkin.QMB
-import BondUpdateGalerkin.BUG: _tail_ranks, _resolve_rank_selection, _ranked_bases, _randomize_like
+import BondUpdateGalerkin.BUG:
+    _tail_ranks, _resolve_rank_selection, _ranked_bases, _randomize_like, _dd_probe
 
 include(joinpath(@__DIR__, "..", "..", "common", "dense_reference.jl"))
 include(joinpath(@__DIR__, "..", "..", "common", "free_fermion.jl"))
@@ -123,13 +128,51 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
             previous = current
         end
         @test previous <= 1e-10 * norm(projected)                   # the full rank leaves nothing
+
+        # Nested extension (`:rank_adaptive` widening): the earlier probe joined with its extension
+        # has, sector by sector, the column count of one fresh probe of the wider width, and the
+        # extension lies in the discarded space like any probe.
+        sector_columns(probe) = Dict(Telum.spaces(probe)[3])
+        narrow_width, wide_width = 2, min(6, available)
+        narrow = _dd_probe(frame, :left, narrow_width; rng = MersenneTwister(5))
+        extension = _dd_probe(
+            frame,
+            :left,
+            wide_width;
+            rng = MersenneTwister(6),
+            nested_from = narrow_width,
+        )
+        fresh = _dd_probe(frame, :left, wide_width; rng = MersenneTwister(7))
+        if leg_dim(fresh, 3) > leg_dim(narrow, 3)
+            joined = TLArray(
+                oplus(
+                    [narrow, TLArray(setitag(extension, 3, Telum.inds(narrow)[3].itags))],
+                    (3,),
+                ),
+            )
+            @test sector_columns(joined) == sector_columns(fresh)
+            @test leg_dim(extension, 3) == leg_dim(fresh, 3) - leg_dim(narrow, 3)
+            @test norm(perp_component(frame, extension)) ≈ norm(extension)
+        else
+            # every sector already saturated by the narrow probe: no column to add
+            @test extension === nothing
+        end
+        # Nothing to add at the same width.
+        @test _dd_probe(
+            frame,
+            :left,
+            narrow_width;
+            rng = MersenneTwister(8),
+            nested_from = narrow_width,
+        ) === nothing
     end
 
     # The XX chain from the Neel state against the dense exp(-i t H); every stage of the step works.
     # `:maxdim`: the default per-bond ceiling starves a bulk quench from a product state (README,
     # "Defaults"), and both selections then stop at the same capped 6.1e-3 (suite 17959752).
-    # Returns the relative error and whether a step reported its work ceiling binding.
-    function dense_error(symmetry, expansion; work_ceiling_rule = :maxdim)
+    # Returns the relative error, whether a step reported its work ceiling binding, and the most
+    # probe columns one bond streamed (under `:rank_adaptive` nesting, its final sketch width).
+    function dense_error(symmetry, expansion; work_ceiling_rule = :maxdim, tol_basis = 1e-6)
         set_symmetry!(symmetry)
         clear_fusion_cache!()
         chain_length, step_count, time_step = 8, 5, 0.1
@@ -142,29 +185,35 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
                 time_step *
                 Matrix(dense_heisenberg(chain_length; J = 1.0, delta = 0.0)),
             ) * dense_state(state)
-        ceiling_bound = false
+        ceiling_bound, widest_probe = false, 0
         for _ = 1:step_count
             result = cbe_bug_step!(
                 state,
                 hamiltonian,
                 ComplexF64(-im * time_step);
                 order = 2,
-                tol_basis = 1e-6,
+                tol_basis = tol_basis,
                 tol_trunc = 1e-10,
                 work_ceiling_rule = work_ceiling_rule,
                 rng = MersenneTwister(7),
                 expansion = expansion,
             )
             ceiling_bound |= result.ledger.workcap_reached
+            widest_probe = max(
+                widest_probe,
+                maximum(entry.n_probes for entry in result.ledger.bond_log; init = 0),
+            )
         end
-        return (norm(dense_state(state) - exact) / norm(exact), ceiling_bound)
+        return (norm(dense_state(state) - exact) / norm(exact), ceiling_bound, widest_probe)
     end
 
     # The ranked modes, default (the rank-revealing QR) against `rank_selection = :svd`; the
-    # absolute bound only says the step works.
+    # absolute bound only says the step works. The first two are the tolerance-only Krylov chain
+    # these bounds were set with; "engine defaults" is `DDQRExpansion()` itself.
     ranked_modes = [
-        ("rank_adaptive", (mode = :rank_adaptive,)),
-        ("fixed", (mode = :fixed, fixed_width = 8, fixed_rank = 4)),
+        ("rank_adaptive", (mode = :rank_adaptive, krylov_fixed_depth = 0)),
+        ("fixed", (mode = :fixed, fixed_width = 8, fixed_rank = 4, krylov_fixed_depth = 0)),
+        ("engine defaults", NamedTuple()),
     ]
     @testset "dense XX reference, $name, symmetry $symmetry" for (name, options) in ranked_modes,
         symmetry in (:U1, :none)
@@ -173,6 +222,31 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
         error_default, _ = dense_error(symmetry, DDQRExpansion(; options...))
         @test error_default < 5e-2
         @test error_default <= 1.25 * error_svd
+    end
+
+    # A 2-column pilot sketch (`rank_initial_width = 1`) at a tight basis tolerance makes
+    # `:rank_adaptive` widen by nested extension: some bond must stream more than the pilot's 2
+    # columns, the join of narrow and extension sketches. The step must stay as accurate as the
+    # incremental `:adaptive` controller, which never takes that path, against the same dense
+    # exp(-i t H). (A 4-column pilot never widened here, and the sketch join went untested.)
+    @testset "dense XX, rank_adaptive widening, symmetry $symmetry" for symmetry in (:U1, :none)
+        error_ranked, _, widest_probe =
+            dense_error(
+                symmetry,
+                DDQRExpansion(mode = :rank_adaptive, rank_initial_width = 1, krylov_fixed_depth = 0);
+                tol_basis = 1e-10,
+            )
+        error_incremental, _ = dense_error(
+            symmetry,
+            DDQRExpansion(mode = :adaptive, krylov_fixed_depth = 0);
+            tol_basis = 1e-10,
+        )
+        println(
+            "NESTED-WIDENING symmetry=$symmetry rank_adaptive=$error_ranked adaptive=$error_incremental widest_probe=$widest_probe",
+        )
+        @test widest_probe > 2
+        @test error_ranked < 5e-2
+        @test error_ranked <= 1.25 * error_incremental + 1e-8
     end
 
     @testset "free-fermion magnetisation, Neel L = 12" begin
@@ -194,7 +268,11 @@ _row_weights(factorization) = vec(sum(abs2, factorization.R; dims = 2))
                 ComplexF64(-im * time_step);
                 order = 2,
                 rng = MersenneTwister(7),
-                expansion = DDQRExpansion(rank_selection = :rrqr),
+                expansion = DDQRExpansion(
+                    mode = :rank_adaptive,
+                    rank_selection = :rrqr,
+                    krylov_fixed_depth = 0,
+                ),
             )
         end
         magnetisation_error =

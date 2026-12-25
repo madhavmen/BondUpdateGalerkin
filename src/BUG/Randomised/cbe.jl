@@ -238,7 +238,7 @@ end
 # ── the strategy the Core sweeps call (Core/RankAdaptation/basis_expansion.jl) ──
 
 """
-    DDQRExpansion(; mode = :rank_adaptive, rank_selection = :auto, ...)
+    DDQRExpansion(; mode = :fixed, fixed_width = 4, fixed_rank = 2, krylov_fixed_depth = 2, ...)
 
 The default [`BasisExpansion`](@ref) of `cbe_bug_step!`: each frame grows by the DD-projected,
 MPO-streamed, QR-only CBE ([`dd_cbe_expand`](@ref)), and the frontier sweeps sketch and estimate
@@ -246,27 +246,37 @@ their outside-space action with the sector-graded Gaussian probes of this file.
 
 Three selections (`mode`):
 
-- `:rank_adaptive` (default): a Gaussian sketch of the DD-projected two-site action, ranked by one
-  rank-revealing QR per sector (`rank_selection = :auto`; the SVD under SU(2)); the smallest rank
-  whose residual an INDEPENDENT holdout sketch accepts.
+- `:fixed` (default): `fixed_width` sketch columns (the oversampling), the strongest `fixed_rank`
+  directions kept (the retention, ranked by one rank-revealing QR per sector, `rank_selection =
+  :auto`; the SVD under SU(2)), no validation. Both must be positive.
+- `:rank_adaptive`: a Gaussian sketch of the DD-projected two-site action, ranked the same way; the
+  smallest rank whose residual an INDEPENDENT holdout sketch accepts.
 - `:adaptive`: residual-certified incremental sketches, each checked on an independent holdout.
-- `:fixed`: `fixed_width` sketch columns (the oversampling), the strongest `fixed_rank` directions
-  kept (the retention), no validation. Both must be positive.
 
 The local Krylov stage stops at its residual tolerance, Lanczos on a Hermitian step and Arnoldi
 otherwise (`krylov_mode = :auto`); `krylov_fixed_depth = N > 0` also stops it after `N` vectors,
-whichever comes first. With the ranked residual Krylov stage (`cbe_bug_step!(krylov_rank_tol)`,
-default `tol_basis`) the defaults are the setting every benchmark since 2026-11-28 runs.
+whichever comes first (`0`: the tolerance only).
+
+The defaults (`fixed_width = 4`, `fixed_rank = 2`, `krylov_fixed_depth = 2`) are the measured
+fastest setting at matched error on the XX chain (December 2026). They are tuning parameters,
+not constants. A problem whose frames must grow faster per step needs a wider sketch or a larger
+retention. A stiff generator needs `krylov_fixed_depth = 0`: a chain cut at `K` vectors leaves a
+global frame error of order `h^K` whatever the BUG order. The QTT heat equation is such a
+problem; the per-problem settings and their evidence are in `src/BUG/Randomised/README.md`.
+With them `tol_basis` is a target, not a certificate: the
+fixed selection has no holdout, and a Krylov chain cut at `krylov_fixed_depth` reports the
+weight it left. `mode = :rank_adaptive, krylov_fixed_depth = 0` is the certified selection.
 """
 Base.@kwdef struct DDQRExpansion <: BasisExpansion
-    # The DD selection (`CBE_MODES`). :rank_adaptive (default): minimal rank per sector, confirmed
-    # on an independent holdout. :adaptive: residual-certified incremental sketches with an
-    # independent holdout. :fixed: `fixed_width` columns, `fixed_rank` kept, no validation.
-    mode::Symbol = :rank_adaptive
+    # The DD selection (`CBE_MODES`). :fixed (default): `fixed_width` columns, `fixed_rank` kept,
+    # no validation. :rank_adaptive: minimal rank per sector, confirmed on an independent holdout.
+    # :adaptive: residual-certified incremental sketches with an independent holdout.
+    mode::Symbol = :fixed
     # :fixed's sketch width (oversampling) and retained rank, both positive under :fixed;
-    # ignored by the other modes.
-    fixed_width::Int = 8
-    fixed_rank::Int = 0
+    # ignored by the other modes. A narrow sketch keeps the per-bond expansion cheap; the
+    # frontier Krylov closure still adds the directions the step's action needs.
+    fixed_width::Int = 4
+    fixed_rank::Int = 2
     # :rank_adaptive's initial rank-selection pilot width.
     rank_initial_width::Int = 4
     # The rank pick of every ranked DD selection: the candidate ranks of :rank_adaptive and
@@ -283,7 +293,7 @@ Base.@kwdef struct DDQRExpansion <: BasisExpansion
     krylov_mode::Symbol = :auto
     # 0: the chain stops at its residual tolerance only. N > 0: it also stops after N vectors,
     # whichever comes first (`_krylov_stop`); a chain cut at N with weight left reports it.
-    krylov_fixed_depth::Int = 0
+    krylov_fixed_depth::Int = 2
 end
 
 "The DD selections of [`DDQRExpansion`](@ref) and [`dd_cbe_expand`](@ref)."
