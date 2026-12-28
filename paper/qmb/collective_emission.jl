@@ -37,7 +37,8 @@
 #      CE_OBS (0.1) CE_METHODS ("bug1,bug2,tdvp2,tdvp1cbe") CE_HS ("0.2,0.1,0.05,0.025")
 #      CE_TOL_BASIS (1e-8) CE_TOL_TRUNC (1e-9) CE_TOL_ROOT (1e-12) CE_MAXDIM ("512")
 #      CE_VARIANTS ("fixed_cbe_w4_r2_k0") CE_SEEDS ("1") CE_TDVP_TRUNC (= CE_TOL_TRUNC)
-#      CE_TDVP_CONV (1e-12) CE_TDVP1_TRUNC (= CE_TDVP_TRUNC) CE_TDVP1_BASIS (= CE_TOL_BASIS)
+#      CE_TDVP_CONV (1e-12) CE_TDVP_MAXITER (30) CE_TDVP_SUBSTEPS (1)
+#      CE_TDVP1_TRUNC (= CE_TDVP_TRUNC) CE_TDVP1_BASIS (= CE_TOL_BASIS)
 #      CE_CLOSURE (true) CE_KEEP_KRYLOV (= the BUG order) CE_EVENT_TOL (1e-10)
 #      CE_KRYLOV_MODE (arnoldi) CE_RUN_TIMEOUT (86400 s) CE_ERROR_CAP (1.0, segment mode)
 
@@ -77,6 +78,12 @@ const VARIANTS = env_strings("CE_VARIANTS", "fixed_cbe_w4_r2_k0")
 const SEEDS = env_list(Int, "CE_SEEDS", "1")
 const TDVP_TRUNC = parse(Float64, get(ENV, "CE_TDVP_TRUNC", string(TOL_TRUNC)))
 const TDVP_CONV = parse(Float64, get(ENV, "CE_TDVP_CONV", "1e-12"))
+# Both TDVP schemes' local Krylov exponentials: Arnoldi dimension and time splitting (`expv`; 0 =
+# adaptive splitting under CE_TDVP_CONV). The defaults are the schemes' own. An exponential that
+# misses CE_TDVP_CONV within CE_TDVP_MAXITER vectors still takes the whole substep, silently, so
+# raising both separates a Krylov failure from the backward flow itself.
+const TDVP_MAXITER = parse(Int, get(ENV, "CE_TDVP_MAXITER", "30"))
+const TDVP_SUBSTEPS = parse(Int, get(ENV, "CE_TDVP_SUBSTEPS", "1"))
 const TDVP1_TRUNC = parse(Float64, get(ENV, "CE_TDVP1_TRUNC", string(TDVP_TRUNC)))
 const TDVP1_BASIS = parse(Float64, get(ENV, "CE_TDVP1_BASIS", string(TOL_BASIS)))
 const CLOSURE = env_flag("CE_CLOSURE", "true")
@@ -148,13 +155,14 @@ function make_stepper(method, order, variant, model, tolerances, maxdim, seed, s
             @timed tdvp1_cbe_step!(
                 psi, model.G, tau;
                 maxdim = maxdim, weight_tol = tolerances.tdvp1_trunc, tol_basis = tolerances.tdvp1_basis,
-                conv_tol = TDVP_CONV, hermitian = false, rng = random_stream, backward_norms = backward_norms,
+                conv_tol = TDVP_CONV, maxiter = TDVP_MAXITER, substeps = TDVP_SUBSTEPS,
+                hermitian = false, rng = random_stream, backward_norms = backward_norms,
             )
         else
             @timed tdvp2_step!(
                 psi, model.G, tau;
                 maxdim = maxdim, weight_tol = tolerances.tdvp_trunc, conv_tol = TDVP_CONV,
-                hermitian = false, backward_norms = backward_norms,
+                maxiter = TDVP_MAXITER, substeps = TDVP_SUBSTEPS, hermitian = false, backward_norms = backward_norms,
             )
         end
         step_index[] += 1
@@ -323,7 +331,8 @@ settings = Dict(
     "CE_J" => HOPPING, "CE_JZ" => ANISOTROPY, "CE_GAMMAS" => GAMMAS, "CE_KA" => WAVENUMBER, "CE_T" => FINAL_TIME,
     "CE_OBS" => OBSERVATION_INTERVAL, "CE_METHODS" => METHODS, "CE_HS" => STEP_SIZES, "CE_TOL_BASIS" => TOL_BASIS,
     "CE_TOL_TRUNC" => TOL_TRUNC, "CE_TOL_ROOT" => TOL_ROOT, "CE_MAXDIM" => MAXDIMS, "CE_VARIANTS" => VARIANTS,
-    "CE_SEEDS" => SEEDS, "CE_TDVP_TRUNC" => TDVP_TRUNC, "CE_TDVP_CONV" => TDVP_CONV, "CE_TDVP1_TRUNC" => TDVP1_TRUNC,
+    "CE_SEEDS" => SEEDS, "CE_TDVP_TRUNC" => TDVP_TRUNC, "CE_TDVP_CONV" => TDVP_CONV,
+    "CE_TDVP_MAXITER" => TDVP_MAXITER, "CE_TDVP_SUBSTEPS" => TDVP_SUBSTEPS, "CE_TDVP1_TRUNC" => TDVP1_TRUNC,
     "CE_TDVP1_BASIS" => TDVP1_BASIS, "CE_CLOSURE" => CLOSURE, "CE_KEEP_KRYLOV" => something(KEEP_KRYLOV, "order"),
     "CE_EVENT_TOL" => EVENT_TOL, "CE_KRYLOV_MODE" => KRYLOV_MODE, "CE_ERROR_CAP" => ERROR_CAP,
     "reference_krylov" => "tol=$(KRYLOV_TOLERANCE);m=$(KRYLOV_DIMENSION)",
@@ -357,7 +366,7 @@ for chain_length in CHAIN_LENGTHS, excitations in EXCITATIONS, gamma in GAMMAS
         method != "bug" && variant != VARIANTS[1] && continue                  # no BUG variants
         MODE == "segment" && method == "tdvp2" && seed != SEEDS[1] && continue  # deterministic
         configuration = (MODE, chain_length, excitations, gamma, STATE_ID, HOPPING, ANISOTROPY, WAVENUMBER, FINAL_TIME,
-                         variant, tolerances, maxdim, TDVP_CONV, CLOSURE, KEEP_KRYLOV, EVENT_TOL)
+                         variant, tolerances, maxdim, TDVP_CONV, CLOSURE, KEEP_KRYLOV, EVENT_TOL, TDVP_MAXITER, TDVP_SUBSTEPS)
         run_id = run_identifier("collective_" * MODE, method, order, step_size, configuration, seed)
         key = (method, order, variant)
         if !(key in warmed)                       # compilation, untimed, at L = 8, N = 2
@@ -398,11 +407,11 @@ for chain_length in CHAIN_LENGTHS, excitations in EXCITATIONS, gamma in GAMMAS
             row[:expansion_mode] = string(row[:expansion_mode], ";keep_krylov=", something(KEEP_KRYLOV, order), "_on_product_steps")
         elseif method == "tdvp1cbe"
             expansion = default_tdvp1_expansion()
-            row[:expansion_mode] = "tdvp1cbe:default:$(expansion.mode):conv_tol=$(TDVP_CONV):arnoldi"
+            row[:expansion_mode] = "tdvp1cbe:default:$(expansion.mode):conv_tol=$(TDVP_CONV):maxiter=$(TDVP_MAXITER):substeps=$(TDVP_SUBSTEPS):arnoldi"
             row[:sketch_width] = "width=$(expansion.fixed_width);rank=$(expansion.fixed_rank)"
             row[:root_method] = "arnoldi_expv"
         else
-            row[:expansion_mode] = "tdvp2:conv_tol=$(TDVP_CONV):arnoldi"
+            row[:expansion_mode] = "tdvp2:conv_tol=$(TDVP_CONV):maxiter=$(TDVP_MAXITER):substeps=$(TDVP_SUBSTEPS):arnoldi"
             row[:root_method] = "arnoldi_expv"
         end
         for field in (:error_final, :error_max, :max_retained_rank, :max_working_rank, :H1_calls, :probe_columns,
