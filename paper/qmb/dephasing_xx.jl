@@ -42,7 +42,8 @@
 #      PD_OBS (0.5) PD_METHODS ("bug1,bug2,tdvp2,tdvp1cbe") PD_HS ("0.5,0.25,0.125,0.0625")
 #      PD_TOL_BASIS (1e-6) PD_TOL_TRUNC (1e-8) PD_TOL_ROOT (1e-12) PD_TOL_SCALING (fixed | order)
 #      PD_MAXDIM ("256") PD_VARIANTS ("fixed_cbe_w4_r2_k0") PD_SEEDS ("1")
-#      PD_TDVP_TRUNC (= PD_TOL_TRUNC) PD_TDVP_CONV (1e-12) PD_TDVP1_TRUNC (= PD_TDVP_TRUNC)
+#      PD_TDVP_TRUNC (= PD_TOL_TRUNC) PD_TDVP_CONV (1e-12) PD_TDVP_MAXITER (30) PD_TDVP_SUBSTEPS (1)
+#      PD_TDVP1_TRUNC (= PD_TDVP_TRUNC)
 #      PD_TDVP1_BASIS (= PD_TOL_BASIS) PD_KEEP_IDENTITY (true) PD_CHECKS (true)
 #      PD_KRYLOV_MODE (arnoldi) PD_RUN_TIMEOUT (86400 s) PD_ERROR_CAP (1.0: a run whose error
 #      exceeds it is recorded as failed and stopped, the unstable-step outcome)
@@ -79,6 +80,12 @@ const VARIANTS = env_strings("PD_VARIANTS", "fixed_cbe_w4_r2_k0")
 const SEEDS = env_list(Int, "PD_SEEDS", "1")
 const TDVP_TRUNC = parse(Float64, get(ENV, "PD_TDVP_TRUNC", string(TOL_TRUNC)))
 const TDVP_CONV = parse(Float64, get(ENV, "PD_TDVP_CONV", "1e-12"))
+# Both TDVP schemes' local Krylov exponentials: Arnoldi dimension and time splitting (`expv`; 0 =
+# adaptive splitting under PD_TDVP_CONV). The defaults are the schemes' own. An exponential that
+# misses PD_TDVP_CONV within PD_TDVP_MAXITER vectors still takes the whole substep, silently, so
+# raising both separates a Krylov failure from the backward flow itself.
+const TDVP_MAXITER = parse(Int, get(ENV, "PD_TDVP_MAXITER", "30"))
+const TDVP_SUBSTEPS = parse(Int, get(ENV, "PD_TDVP_SUBSTEPS", "1"))
 const TDVP1_TRUNC = parse(Float64, get(ENV, "PD_TDVP1_TRUNC", string(TDVP_TRUNC)))
 const TDVP1_BASIS = parse(Float64, get(ENV, "PD_TDVP1_BASIS", string(TOL_BASIS)))
 const KEEP_IDENTITY = env_flag("PD_KEEP_IDENTITY", "true")
@@ -244,13 +251,14 @@ function evolve_arm(tables, summary, run_id, method, order, variant, chain_lengt
             @timed tdvp1_cbe_step!(
                 rho, generator, tau;
                 maxdim = maxdim, weight_tol = tolerances.tdvp1_trunc, tol_basis = tolerances.tdvp1_basis,
-                conv_tol = TDVP_CONV, hermitian = false, rng = random_stream, backward_norms = backward_norms,
+                conv_tol = TDVP_CONV, maxiter = TDVP_MAXITER, substeps = TDVP_SUBSTEPS,
+                hermitian = false, rng = random_stream, backward_norms = backward_norms,
             )
         else
             @timed tdvp2_step!(
                 rho, generator, tau;
                 maxdim = maxdim, weight_tol = tolerances.tdvp_trunc, conv_tol = TDVP_CONV,
-                hermitian = false, backward_norms = backward_norms,
+                maxiter = TDVP_MAXITER, substeps = TDVP_SUBSTEPS, hermitian = false, backward_norms = backward_norms,
             )
         end
         tables === nothing && continue
@@ -345,7 +353,8 @@ settings = Dict(
     "PD_OBS" => OBSERVATION_INTERVAL, "PD_METHODS" => METHODS, "PD_HS" => STEP_SIZES,
     "PD_TOL_BASIS" => TOL_BASIS, "PD_TOL_TRUNC" => TOL_TRUNC, "PD_TOL_ROOT" => TOL_ROOT,
     "PD_TOL_SCALING" => TOL_SCALING, "PD_MAXDIM" => MAXDIMS, "PD_VARIANTS" => VARIANTS, "PD_SEEDS" => SEEDS,
-    "PD_TDVP_TRUNC" => TDVP_TRUNC, "PD_TDVP_CONV" => TDVP_CONV, "PD_TDVP1_TRUNC" => TDVP1_TRUNC,
+    "PD_TDVP_TRUNC" => TDVP_TRUNC, "PD_TDVP_CONV" => TDVP_CONV, "PD_TDVP_MAXITER" => TDVP_MAXITER,
+    "PD_TDVP_SUBSTEPS" => TDVP_SUBSTEPS, "PD_TDVP1_TRUNC" => TDVP1_TRUNC,
     "PD_TDVP1_BASIS" => TDVP1_BASIS, "PD_KEEP_IDENTITY" => KEEP_IDENTITY, "PD_CHECKS" => CHECKS,
     "PD_KRYLOV_MODE" => KRYLOV_MODE, "PD_ERROR_CAP" => ERROR_CAP, "HOPPING" => HOPPING,
 )
@@ -368,7 +377,8 @@ for chain_length in CHAIN_LENGTHS, gamma in GAMMAS
         method == "tdvp1cbe" && variant != VARIANTS[1] && continue                       # no BUG variants
         tolerances = arm_tolerances(order, step_size)
         step_count = round(Int, FINAL_TIME / step_size)
-        configuration = (chain_length, gamma, STATE_ID, FINAL_TIME, variant, tolerances, maxdim, TDVP_CONV, KEEP_IDENTITY)
+        configuration = (chain_length, gamma, STATE_ID, FINAL_TIME, variant, tolerances, maxdim, TDVP_CONV, KEEP_IDENTITY,
+                         TDVP_MAXITER, TDVP_SUBSTEPS)
         run_id = run_identifier("dephasing_xx", method, order, step_size, configuration, seed)
         key = (method, order, variant)
         if !(key in warmed)                      # compilation, untimed, at L = 8
